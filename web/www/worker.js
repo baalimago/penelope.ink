@@ -4,6 +4,11 @@
 // machine boots with bash and the basic tools; the other programs come after (loadplan.js).
 import init, { boot } from "./pkg/clai_web.js";
 import { STAGES, inOrder, isReady, plan } from "./loadplan.js";
+import { reserve } from "./reserve.js";
+
+// Every guest image is made with a ceiling below the toolchain's 2 GiB maximum, which a phone's
+// renderer will not reserve once per image (reserve.js).
+reserve(WebAssembly);
 
 const post = (message) => postMessage(message);
 

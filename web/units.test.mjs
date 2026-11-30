@@ -43,6 +43,7 @@ import { addPeaks, drawInMs, fewer, inkLevels, recordingName, timeText, wavForma
 import { toBase64 } from "./www/recordings.js";
 import { Downloads } from "./www/downloads.js";
 import { Installer } from "./www/install.js";
+import { CEILING_MIB, bounded, reserve } from "./www/reserve.js";
 import { NotebookKeeper, restoreBatches } from "./www/notebookkeeper.js";
 import { pageOf, turnsBack, turnsPage } from "./www/pageturn.js";
 import { AGAIN_MS, IDLE_MS, Updates } from "./www/update.js";
@@ -2971,4 +2972,33 @@ test("a model that does not load, or draws nothing, leaves the pad to its font a
   await tangled.settle();
   assert.equal(tangled.posted.filter((m) => m.draw !== undefined).length, 6);
   assert.equal(tangled.ink.take(100), null);
+});
+
+test("a guest's shared memory is made with the ceiling in place of the toolchain's 2 GiB", () => {
+  assert.equal(bounded({ initial: 1, maximum: 32767, shared: true }).maximum, CEILING_MIB * 16);
+  const guest = { initial: 133, maximum: 32767, shared: true };
+  assert.deepEqual(bounded(guest, 4096), { initial: 133, maximum: 4096, shared: true });
+});
+
+test("a ceiling never falls below the initial size, and leaves what already fits alone", () => {
+  assert.equal(bounded({ initial: 5000, maximum: 32767, shared: true }, 4096).maximum, 5000);
+  const lower = { initial: 133, maximum: 1024, shared: true };
+  assert.equal(bounded(lower, 4096), lower, "a guest asking for less keeps its own maximum");
+  for (const untouched of [{ initial: 133, maximum: 32767 }, { initial: 133, shared: true }])
+    assert.equal(bounded(untouched, 4096), untouched, JSON.stringify(untouched));
+});
+
+test("the installed Memory is what the engine makes guests with, and still knows its own", () => {
+  class Native {
+    constructor(descriptor) {
+      this.descriptor = descriptor;
+    }
+  }
+  const webAssembly = { Memory: Native };
+  const Reserved = reserve(webAssembly, 4096);
+  assert.equal(webAssembly.Memory, Reserved);
+  const memory = new webAssembly.Memory({ initial: 133, maximum: 32767, shared: true });
+  assert.equal(memory.descriptor.maximum, 4096);
+  assert.ok(memory instanceof Reserved, "the machine sees a memory of its own");
+  assert.ok(new Native({}) instanceof Reserved, "and the engine's memories are still memories");
 });
