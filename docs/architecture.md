@@ -180,6 +180,7 @@ The app (`web/www`, plain JavaScript modules, no build step):
 | `markdown.js` | The agent's markdown as safe HTML |
 | `shell.js` | The terminal's line editor and word splitter |
 | `arrival.js`, `handwriting.js`, `pen.js`, `doodles.js`, `sketch.js`, `pageturn.js`, `pointer.js`, `drawer.js` | The pad's look and motion: the arrival checklist, wet ink, the writing pens, the ballpoint's doodles, the user's doodle pen, page turns, the red ring that points at a card, and the sidebar drawer on narrow screens |
+| `ink.js`, `inkworker.js` | PenGPT's ink: the pen's notes written by its handwriting model, doodles drawn by its drawing model, in a Worker (`pengpt/`, cut from `components/pengpt` by the Makefile) |
 | `style.css`, `pad.css`, `popout.css` | The machine's styles, the yellow pad over them, and the pop-out window |
 | `manifest.json`, `favicon.svg`, `icon-*.png`, `apple-touch-icon.png`, `favicon.ico` | The installable app's name and icons; `web/icons.mjs` renders the PNGs and `.ico` from `favicon.svg` |
 | `install.js` | The sidebar's **Install Penelope as an app**: opens the browser's own install prompt once the browser offers one |

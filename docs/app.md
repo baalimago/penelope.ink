@@ -19,6 +19,31 @@ and **Put it down** or Escape puts it back. The ink stays on the page until the 
 to another meeting, run or New recording turns the yellow pad's page up over its binding
 (`web/www/pageturn.js`).
 
+Real ink comes from [PenGPT](https://github.com/greydanus/pengpt) (`components/pengpt`,
+`web/www/ink.js`, `inkworker.js`), two models that run in a Worker of their own. Until one has
+loaded, and wherever it cannot write, the pad shows what it always did: the font, and the pen's own
+shapes.
+
+- **The handwriting model** (6 MB) is fetched from the start: "Fetch the pen's handwriting" is a
+  line of the arrival's checklist, ticked once the model is up or has failed. It writes the
+  pen's notes while it doodles (`doodles.js`), a word at a time, each stroke traced by the pen. It
+  writes English words of letters and digits (`inkable`); marks, other letters and a lone letter
+  or digit stay in the font, and it misspells some words that are not English. A word's glyph is
+  kept for later visits (`ink-words` in localStorage). The hand is `xnhd2` of the model's 1,192.
+  The page's own text is not written by it: that stays in the font.
+- **The drawing model** (76 MB) is fetched only after a yes to the question above the desk pen,
+  which is kept in this browser (`ink-drawings`) and is not asked on a phone. The pen then draws
+  the model's drawings as its doodles. Two in three are asked for from the meeting, each once
+  (`promptsFrom`): slivingdoc's lines in the machine's log, the titles of the notebook's meetings
+  and of the run, and phrases of the open meeting's summary; what was asked for is written under
+  such a drawing. The rest are from a list of things the model draws well (`PROMPTS`). A drawing
+  over 320 pen steps is dropped.
+
+Both are kept in the browser's Cache storage (`pengpt`), so a later visit fetches neither again.
+
+PenGPT's code is Apache-2.0; the site ships its license beside it (`pengpt/LICENSE`). Its models
+come from its release, which states no license of their own.
+
 Penelope is the red pen with a bow at the bottom right of the desk, and the app's icon. Her eyes
 follow the pointer, and one that rests near her, but not on her or her bubble, she now and then
 jumps at: one she reaches she eats, chewing it with puffed cheeks and a gulp while it is gone, one

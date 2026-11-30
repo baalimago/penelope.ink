@@ -162,6 +162,12 @@ body, .top { background: var(--pad-paper); }
 .desk-pen:hover svg { transform: rotate(-3deg) translate(2px, -3px); }
 .desk-pen[aria-pressed="true"] svg { opacity: .18; filter: none; }
 .desk-pen[aria-pressed="true"] .desk-pen-say { color: var(--pad-accent); text-decoration: underline 1.5px; text-underline-offset: 4px; }
+/* The question about the drawing model (ink.js askForDrawings), above the desk pen. */
+.ink-ask { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: auto 0 6px; font: 18px/1.15 var(--hand); color: #6b6658; }
+.ink-ask p { flex-basis: 100%; margin: 0; }
+.ink-ask .inline { height: auto; padding: 0; border: 0; background: none; font: 700 18px var(--hand); color: var(--pad-accent); text-decoration: underline; cursor: var(--pen-tap); }
+.ink-ask:not([hidden]) + .desk-pen { margin-top: 0; }
+#app:not(.arrived) .ink-ask { display: none; }
 /* The user's ink: above the cards, and the drawing surface only while the pen is held. */
 .sketch { position: absolute; left: 0; top: 0; z-index: 7; pointer-events: none; overflow: visible; }
 .sketch path { fill: none; stroke: #1f3a8a; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
@@ -477,6 +483,7 @@ body:not(.app-arrived) .top .chips { visibility: hidden; }
 #recording-download::before { content: "↓ "; }
 /* While the agent writes them anew, the notes it replaces fade out of reach. */
 .cards.replacing { opacity: .35; transition: opacity .4s; }
+.cards.again .card > :not(h2) { display: none; }
 /* Transcribing again asks first, on an orange post-it. */
 .again-note {
   box-sizing: border-box; align-self: flex-start; width: min(540px, 100%); margin: 0; padding: 16px 22px 18px;

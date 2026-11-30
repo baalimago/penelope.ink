@@ -1,15 +1,22 @@
 // While the agent starts, and while it transcribes, summarizes and saves a recording, the pencil
-// doodles on the empty part of the pad: loops, stars, cubes, clouds, and now and then a line from
+// doodles on the empty part of the pad: loops, stars, cubes, clouds (or, once the user fetched the
+// drawing model, drawings of its own, ink.js), and now and then a line from
 // the machine's own event log (what the peek shows), scribbled over as many rules as it takes and
 // boxed, circled or crossed out. It runs while the recording bar has the class "waiting" or
 // "summarizing", and rubs everything out when neither is left.
-import { penMarkup } from "./pen.js";
+import { inTurn, penMarkup, strokesIn } from "./pen.js";
+import { INK_EM, pieces, strokePaths } from "./ink.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const RULE = 32;
 const BASE = 24;
 // A log line wraps onto the next rule past this many letters, as far as this many rules.
 const LINE_CHARS = 46;
+// Pixels to a glyph's unit at the notes' size (pad.css .doodles text), and the space between two words.
+const INK = 22 * INK_EM;
+const SPACE = 7;
+// The letters of what a drawing was asked to be, written under it.
+const CAPTION_CHARS = 34;
 const MAX_LINES = 8;
 // The box the pencil hatches in as the run in view gets done, and the space between its strokes.
 const GAUGE_H = 18;
@@ -108,9 +115,11 @@ export const SHAPES = {
 const MARKS = ["underline", "box", "circle", "strike", "arrow", "none"];
 
 export class Doodles {
-  constructor(doc, model) {
+  // `ink` (ink.js) has drawings by the drawing model, once the user asked for it.
+  constructor(doc, model, ink = null) {
     this.doc = doc;
     this.model = model;
+    this.inkwell = ink;
     this.layer = null;
     this.run = 0;
     this.seen = new Set();
@@ -292,16 +301,11 @@ export class Doodles {
     g.said = said;
     g.words = this.doc.createElementNS(SVG, "g");
     g.ink.append(g.words);
-    const text = this.doc.createElementNS(SVG, "text");
-    text.textContent = said;
-    g.words.append(text);
-    const width = text.getComputedTextLength();
-    const beside = g.x + g.w + 16 + width <= spot.right;
+    const laid = await this.lay(g.words, said);
+    const beside = g.x + g.w + 16 + laid.width <= spot.right;
     const x = beside ? g.x + g.w + 16 : g.x;
     const y = beside ? g.y + GAUGE_H - 1 : g.y + GAUGE_H + RULE - 4;
-    text.setAttribute("x", x);
-    text.setAttribute("y", y);
-    await this.write(g.words, text, x, y, width, live);
+    await this.trace(g.words, laid, x, y, live);
     return true;
   }
 
@@ -321,7 +325,30 @@ export class Doodles {
     setTimeout(() => old.remove(), 700);
   }
 
+  // A drawing by the drawing model, stroke by stroke as it was drawn.
+  // A drawing by the model; one asked for from the meeting has what it was asked to be written under it.
+  async drawn(made, live) {
+    const g = this.group({ x: 0, y: 0 });
+    const laid = made.said ? await this.lay(g, wrapWords(made.said, CAPTION_CHARS, 1)[0]) : null;
+    const spot = live() && this.place(Math.max(made.w, laid?.width ?? 0), made.h + (laid ? RULE : 0));
+    if (!spot) {
+      g.remove();
+      return !live();
+    }
+    this.placed.push(spot);
+    for (const d of made.strokes) {
+      if (!live()) return true;
+      const path = this.stroke(g, d);
+      path.setAttribute("transform", `translate(${spot.x.toFixed(1)} ${spot.y.toFixed(1)})`);
+      await this.drawStroke(path, Math.max(30, path.getTotalLength() * 3), live);
+    }
+    if (laid) await this.trace(g, laid, spot.x, spot.y + made.h + RULE - 8, live);
+    return true;
+  }
+
   async shape(live) {
+    const made = this.inkwell?.take(rand(84, 128));
+    if (made) return this.drawn(made, live);
     const name = pick(Object.keys(SHAPES));
     const shape = SHAPES[name];
     const scale = rand(0.8, 1.15);
@@ -338,43 +365,78 @@ export class Doodles {
 
   async scribble(entry, live) {
     const g = this.group({ x: 0, y: 0 });
-    const texts = wrapWords(entry, LINE_CHARS, MAX_LINES).map((line) => {
-      const text = this.doc.createElementNS(SVG, "text");
-      text.textContent = line;
-      g.append(text);
-      return text;
-    });
-    const widths = texts.map((t) => t.getComputedTextLength());
+    const lines = [];
+    for (const line of wrapWords(entry, LINE_CHARS, MAX_LINES)) lines.push(await this.lay(g, line));
+    const widths = lines.map((line) => line.width);
     const width = Math.max(...widths);
-    const spot = this.place(width + 30, RULE * (texts.length + 1), { onRule: true });
+    const spot = live() && this.place(width + 30, RULE * (lines.length + 1), { onRule: true });
     if (!spot) {
       g.remove();
-      return false;
+      return !live();
     }
     this.placed.push(spot);
     const x = spot.x + 10;
     const top = spot.y + BASE;
-    const tilt = j(0.8).toFixed(2);
-    for (const [i, text] of texts.entries()) {
-      const y = top + i * RULE;
-      text.setAttribute("x", x);
-      text.setAttribute("y", y);
-      text.setAttribute("transform", `rotate(${tilt} ${x} ${top})`);
-      text.style.visibility = "hidden";
-    }
-    for (const [i, text] of texts.entries()) {
+    const turn = `rotate(${j(0.8).toFixed(2)} ${x} ${top})`;
+    for (const [i, line] of lines.entries()) {
       if (!live()) return true;
-      await this.write(g, text, x, top + i * RULE, widths[i], live);
+      await this.trace(g, line, x, top + i * RULE, live, turn);
     }
     if (!live()) return true;
-    const last = top + (texts.length - 1) * RULE;
-    const kinds = texts.length > 1 ? MARKS.filter((k) => k !== "strike" && k !== "circle") : MARKS;
+    const last = top + (lines.length - 1) * RULE;
+    const kinds = lines.length > 1 ? MARKS.filter((k) => k !== "strike" && k !== "circle") : MARKS;
     const mark = this.mark(pick(kinds), x, top, width, last, widths.at(-1));
     if (mark) {
       g.append(mark);
       await this.draw(mark, 600, live);
     }
     return true;
+  }
+
+  // `line` laid out from x 0, { width, items }: a word the model's hand can write as its glyph,
+  // the rest in the font.
+  async lay(g, line) {
+    const items = [];
+    let x = 0;
+    const font = (said) => {
+      const text = this.doc.createElementNS(SVG, "text");
+      text.textContent = said;
+      text.style.visibility = "hidden";
+      g.append(text);
+      const w = text.getComputedTextLength();
+      items.push({ x, w, text });
+      x += w;
+    };
+    if (this.inkwell?.hand !== "ready") font(line);
+    else {
+      for (const part of pieces(line)) {
+        const made = part.key ? await this.inkwell.word(part.key) : null;
+        if (made) items.push({ x, w: made.w * INK, made });
+        if (made) x += made.w * INK;
+        else for (const bit of part.text.split(/(\s+)/)) bit.trim() ? font(bit) : (x += bit ? SPACE : 0);
+      }
+    }
+    return { width: x, items };
+  }
+
+  // The pen writes a laid-out line from (x, y): a glyph stroke by stroke, the font's words shown as it passes.
+  async trace(g, laid, x, y, live, turn = "") {
+    for (const item of laid.items) {
+      if (!live()) return;
+      if (item.text) {
+        item.text.setAttribute("x", x + item.x);
+        item.text.setAttribute("y", y);
+        if (turn) item.text.setAttribute("transform", turn);
+        await this.write(g, item.text, x + item.x, y, item.w, live);
+        continue;
+      }
+      for (const d of strokePaths(item.made, INK, x + item.x, y)) {
+        if (!live()) return;
+        const path = this.stroke(g, d);
+        if (turn) path.setAttribute("transform", turn);
+        await this.drawStroke(path, Math.max(30, path.getTotalLength() * 4), live);
+      }
+    }
   }
 
   async write(g, text, x, y, width, live) {
@@ -432,7 +494,12 @@ export class Doodles {
     return path;
   }
 
+  // Draws `path` stroke by stroke (pen.js strokesIn), the pen's tip on the stroke's end.
   async draw(path, ms, live) {
+    await inTurn(strokesIn(path), ms, (stroke, part) => this.drawStroke(stroke, part, live));
+  }
+
+  async drawStroke(path, ms, live) {
     const length = path.getTotalLength();
     path.style.strokeDasharray = `${length} ${length}`;
     path.style.strokeDashoffset = length;

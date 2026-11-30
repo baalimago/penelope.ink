@@ -6,5 +6,6 @@
 /web/www/ca-certificates.crt
 /web/www/packages/
 /web/www/bin/
+/web/www/pengpt/
 /.build/
 /dist/

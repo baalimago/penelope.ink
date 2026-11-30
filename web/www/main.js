@@ -4,11 +4,12 @@
 import { Terminal } from "./node_modules/@xterm/xterm/lib/xterm.mjs";
 import { FitAddon } from "./node_modules/@xterm/addon-fit/lib/addon-fit.mjs";
 import { LineEditor, split, isShellLine } from "./shell.js";
-import { AudioInputs, platformOf, withOsVersion } from "./audio.js";
+import { AudioInputs, isPhone, platformOf, withOsVersion } from "./audio.js";
 import { HoodView, Machine } from "./hood.js";
 import { Minutes } from "./minutes.js";
 import { Doodles } from "./doodles.js";
 import { Sketch } from "./sketch.js";
+import { Ink, askForDrawings, promptsFrom } from "./ink.js";
 import { Recordings } from "./recordings.js";
 import { VoiceKeeper } from "./voicekeeper.js";
 import { SegmentKeeper } from "./segmentkeeper.js";
@@ -393,15 +394,28 @@ minutes = new Minutes({
 minutes.start();
 // What the audio note says depends on the macOS version, which Chromium tells when asked.
 withOsVersion(minutes.platform, navigator).then((platform) => { minutes.platform = platform; });
-new Doodles(document, model).start();
+// PenGPT's ink (ink.js): its handwriting model is fetched from the start.
+const ink = new Ink({ store: minutes.store, phone: isPhone(minutes.platform) });
+// The arrival's checklist has a line for the handwriting model (arrival.js CHECKLIST).
+ink.on(() => (document.body.dataset.ink = ink.hand));
+ink.start();
+askForDrawings(document, ink);
+ink.context = () => promptsFrom({
+  log: model.log,
+  titles: [minutes.recording?.title, ...minutes.meetings.map((m) => m.title)],
+  notes: [minutes.current?.summary],
+});
+new Doodles(document, model, ink).start();
 new Sketch(document).start();
 window.minutes = minutes;
 // A newer deploy of the site is offered as a reload, once nothing under way would stop.
 watchForUpdates({ win: window, doc: document, busy: () => minutes.working() });
 
-// The microphone is asked for up front, so that the browser names its audio inputs; ffmpeg in
-// the machine then lists them all, and the agent picks which to record (audio/ffmpeg.sh).
+// The browser names its audio inputs once the microphone is allowed; ffmpeg in the machine then
+// lists them all, and the agent picks which to record (audio/ffmpeg.sh). The page asks for it
+// only from the checklist before a recording ("Allow the mic"), never at launch.
 const findDevices = async () => {
+  if (!(await audio.allowed())) return;
   await audio.discover();
   audio.relist();
   minutes.render();

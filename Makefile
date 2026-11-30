@@ -16,7 +16,7 @@ RUSTUP_HOME ?= $(if $(wildcard $(HOME)/.rustup/toolchains/*),$(HOME)/.rustup,$(H
 CARGO := $(CARGO_HOME)/bin/cargo
 export CARGO_HOME RUSTUP_HOME
 
-.PHONY: dev check build dist check-dist deploy packages submodules clean FORCE
+.PHONY: dev check build dist check-dist deploy packages submodules pengpt clean FORCE
 
 # The page's own crate needs Rust; say so in words a first-time reader can act on.
 CARGO_MISSING = @test -x $(CARGO) || { echo "no cargo at $(CARGO): install rustup, see Prerequisites in README.md"; exit 1; }
@@ -30,7 +30,27 @@ check: build
 	cd $(WEB) && npx playwright install chromium && npm test
 
 build: $(WWW)/clai.wasm $(WWW)/bin/index.json $(WWW)/ca-certificates.crt $(WWW)/pkg/clai_web.js \
-	$(WWW)/packages/index.json $(WEB)/node_modules
+	$(WWW)/packages/index.json $(WEB)/node_modules pengpt
+
+# PenGPT (components/pengpt), the pen that writes headings and draws doodles (web/www/ink.js):
+# its code is the module of its demo page, cut out as it is, and its models are its release's.
+# web/www/inkworker.js names the same release.
+PENGPT_MODELS := models-2026-11-16
+PENGPT := $(WWW)/pengpt
+pengpt: $(PENGPT)/pen.js $(PENGPT)/hand.npz $(PENGPT)/sketch.npz $(PENGPT)/words.npz
+
+$(PENGPT)/pen.js: components/pengpt/web/index.html
+	@mkdir -p $(@D)
+	@# PenGPT is Apache-2.0, which asks that its license goes with it and that a changed file says so.
+	cp components/pengpt/LICENSE $(@D)/LICENSE
+	{ echo '// From PenGPT (github.com/greydanus/pengpt), Apache-2.0: see ./LICENSE. Cut from its web/index.html, otherwise unchanged.'; \
+		sed -n '/<script type="module" id="pen">/,/<\/script>/{//!p;}' $<; } > $@
+	@grep -q '^export class Pen ' $@ || { echo "no Pen in $<: its page changed"; rm -f $@; exit 1; }
+
+$(PENGPT)/%.npz:
+	@mkdir -p $(@D)
+	curl -fsSL -o $@.part https://github.com/greydanus/pengpt/releases/download/$(PENGPT_MODELS)/$*.npz
+	mv $@.part $@
 
 # The page as a static site for Wasmer Edge, in dist/: edge/'s wasmer.toml, app.yaml and
 # static-web-server settings, and in dist/public the page, what it loads from node_modules (the

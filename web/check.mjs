@@ -984,6 +984,27 @@ async function checkTools(context, page) {
 // The pointer is the system's, a pen over a text field. A click on the pen on the desk picks it up: the
 // pointer is the pen, a drag draws blue ink on the pad, Escape puts the pen down and the ink stays,
 // and going to another page turns the ink away with its page.
+// PenGPT's ink (www/ink.js): the handwriting model comes by itself, the drawing model is asked for
+// first, and "No thanks" fetches nothing of it.
+async function checkInk(page) {
+  const asked = await page.waitForSelector("#ink-ask:not([hidden])", { timeout: 60_000 }).then(() => true, () => false);
+  const says = await page.locator("#ink-ask-says").textContent();
+  const kept = () => page.evaluate(async () => (await (await caches.open("pengpt")).keys()).map((r) => r.url.split("/").pop().split("?")[0]));
+  const before = await kept();
+  await page.click("#ink-no");
+  const after = { hidden: await page.locator("#ink-ask").isHidden(), answer: await page.evaluate(() => localStorage.getItem("ink-drawings")), kept: await kept() };
+  await page.click("#new");
+  console.log(`Ink: ${JSON.stringify({ asked, says, before, after })}`);
+  if (!asked || !says.includes("76 MB") || !before.includes("hand.npz") || before.includes("sketch.npz")) {
+    console.error("\nFAIL: the handwriting model did not load by itself, or the drawing model was not asked for before it was fetched");
+    process.exitCode = 1;
+  }
+  if (!after.hidden || after.answer !== "no" || after.kept.some((name) => name !== "hand.npz")) {
+    console.error("\nFAIL: \"No thanks\" did not put the question away for good, or the drawing model was fetched all the same");
+    process.exitCode = 1;
+  }
+}
+
 async function checkDoodling(page) {
   const cursors = () => page.evaluate(() => ({
     body: getComputedStyle(document.body).cursor,
@@ -3621,11 +3642,11 @@ async function checkArrival(context, url) {
     ...window.arrivalSeen, erased: document.querySelector("#loading").hidden, chips: getComputedStyle(document.querySelector(".top .chips")).visibility,
   }));
   console.log(`the arrival, a piece at a time (ms after navigation): ${JSON.stringify(seen)}`);
-  if (!arrived || seen.lines !== 6 || seen.ticked !== 6 || !seen.erased) fail("the arrival: the pen did not write and tick the checklist's six lines, or the page did not arrive and rub it out");
+  if (!arrived || seen.lines !== 7 || seen.ticked !== 7 || !seen.erased) fail("the arrival: the pen did not write and tick the checklist's seven lines, or the page did not arrive and rub it out");
   if (!(seen.penelope < seen.arrived) || !(seen.notes <= seen.arrived) || seen.chipsEarly || seen.chips !== "visible") {
     fail("the arrival: Penelope did not come before the page, the sidebar after it, or the chips showed before it or not at all");
   }
-  if (seen.tickedWhenArrived !== 6) fail(`the arrival: the page came with ${seen.tickedWhenArrived} of the checklist's six lines ticked`);
+  if (seen.tickedWhenArrived !== 7) fail(`the arrival: the page came with ${seen.tickedWhenArrived} of the checklist's seven lines ticked`);
   await page.close();
 
   function fail(text) {
@@ -4018,6 +4039,7 @@ try {
       await checkTools(context, page);
       await checkLogsClean(page, "after Penelope's tools", ["sk-test-not-a-key", "sk-or-v1-check-not-a-key", "standin-access-", "standin-refresh-"]);
       await checkDoodling(page);
+      await checkInk(page);
     }
     await checkParallel(page);
     await checkRecording(page);

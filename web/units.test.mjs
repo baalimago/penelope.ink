@@ -11,6 +11,7 @@ import { ORDER, STAGES, inOrder, isReady, pending, plan } from "./www/loadplan.j
 import { STEPS, barState } from "./www/loadbar.js";
 import { CHECKLIST, doneLines, seenThrough } from "./www/arrival.js";
 import { KINDS, groupLines, penMarkup, travelMs, writingMs } from "./www/pen.js";
+import { Ink, boundsOf, fitted, glyph, inkable, phrases, pieces, promptsFrom, strokePaths, strokesOf } from "./www/ink.js";
 import { DRY_MS, WAVE_MS, wetAt } from "./www/handwriting.js";
 import { Doodles, wrapWords } from "./www/doodles.js";
 import { inkPath } from "./www/sketch.js";
@@ -528,8 +529,8 @@ test("late files start in the plan's order, a few at a time", async () => {
 });
 
 test("the arrival's checklist ticks each line once its piece is in", () => {
-  assert.deepEqual(CHECKLIST.map((line) => line.id), ["machine", "penelope", "login", "notes", "recorder", "tools"]);
-  const done = (phase, loading) => [...doneLines(phase, loading)].sort();
+  assert.deepEqual(CHECKLIST.map((line) => line.id), ["machine", "penelope", "login", "notes", "hand", "recorder", "tools"]);
+  const done = (phase, loading, ink) => [...doneLines(phase, loading, ink)].sort();
   // Before the machine's first report nothing is ready, whatever the phase says.
   assert.deepEqual(done("booting", undefined), []);
   assert.deepEqual(done("checking", undefined), ["machine"]);
@@ -538,6 +539,10 @@ test("the arrival's checklist ticks each line once its piece is in", () => {
   assert.deepEqual(done("fetching", "record extras"), ["login", "machine", "penelope"]);
   assert.deepEqual(done("listing", "extras"), ["login", "machine", "penelope", "recorder"]);
   assert.deepEqual(done("ready", ""), ["login", "machine", "notes", "penelope", "recorder", "tools"]);
+  // The handwriting model's line is ticked once it is up, or once it failed, which leaves the font.
+  assert.deepEqual(done("ready", "", "loading"), ["login", "machine", "notes", "penelope", "recorder", "tools"]);
+  assert.deepEqual(done("booting", undefined, "ready"), ["hand"]);
+  assert.deepEqual(done("booting", undefined, "failed"), ["hand"]);
   // A stage still loading keeps its line open, and those of the stages after it.
   assert.deepEqual(done("ready", "agent record extras"), ["login", "machine", "notes"]);
 });
@@ -755,6 +760,18 @@ const inputs = (media) => {
   return { audio, notices, relisted: () => relisted };
 };
 const labelOf = (audio, name) => audio.listing().find((i) => i.name === name)?.label;
+
+test("the microphone counts as allowed only when the browser would not ask for it", async () => {
+  const media = fakeMedia([]);
+  const asking = (state) => new AudioInputs({ send: () => {}, notice: () => {}, media, permissions: { query: async () => ({ state }) } });
+  assert.equal(await asking("granted").allowed(), true);
+  assert.equal(await asking("prompt").allowed(), false);
+  assert.equal(await asking("denied").allowed(), false);
+  // A browser that cannot say (no Permissions API, or no "microphone" in it) is asked from the checklist.
+  assert.equal(await new AudioInputs({ send: () => {}, notice: () => {}, media, permissions: undefined }).allowed(), false);
+  assert.equal(await new AudioInputs({ send: () => {}, notice: () => {}, media, permissions: { query: async () => { throw new TypeError("no"); } } }).allowed(), false);
+  assert.deepEqual(media.asked, []);
+});
 
 test("until a screen or tab is shared, its input has no label, so ffmpeg leaves it out", async () => {
   const { audio } = inputs(fakeMedia([{ deviceId: "default", label: "Default - Mic" }]));
@@ -2831,4 +2848,127 @@ test("a page `make dev` serves, unstamped, never asks for the site's version", a
     await updates.check();
     assert.equal(asked, 0, version);
   }
+});
+
+// ink.js: PenGPT's strokes on the pad.
+const penned = (...runs) => Float32Array.from(runs.flatMap((run) => [...run.flatMap(([x, y]) => [x, y, 1]), run.at(-1)[0], run.at(-1)[1], 0]));
+
+test("the handwriting model is given only what it spells: plain English words", () => {
+  for (const word of ["Decisions", "a", "v2", "Lorentz's", "2026"]) assert.equal(inkable(word), true, word);
+  for (const word of ["", "I", "7", "Mötet", "café", "Done!", "'tis", "internationalizations"]) assert.equal(inkable(word), false, word);
+  assert.deepEqual(pieces("Mic: the call\u2019s (Björn) v2.1"), [
+    { text: "Mic", key: "Mic" }, { text: ": ", key: null }, { text: "the", key: "the" }, { text: " ", key: null },
+    { text: "call\u2019s", key: "call's" }, { text: " (Björn) ", key: null }, { text: "v2", key: "v2" }, { text: ".1", key: null },
+  ]);
+  assert.equal(pieces("Mic: the call\u2019s (Björn) v2.1").map((part) => part.text).join(""), "Mic: the call\u2019s (Björn) v2.1");
+});
+
+test("a written word is a glyph from its left edge, its strokes path data at any size", () => {
+  const made = glyph(penned([[0.5, -0.1], [0.6, 0]], [[0.7, 0.05]]));
+  assert.deepEqual(made, { w: 200, strokes: [[0, -100, 100, 0], [200, 50]] });
+  assert.deepEqual(strokePaths(made), ["M0 -100L100 0", "M200 50l0.1 0"]);
+  assert.deepEqual(strokePaths(made, 0.1, 5, 30), ["M5 20L15 30", "M25 35l0.1 0"]);
+});
+
+test("a drawing's strokes are its pen-down runs, fitted to a box from the corner", () => {
+  const points = penned([[2, 1], [4, 1]], [[4, 3], [4, 5], [2, 5]]);
+  assert.deepEqual(strokesOf(points), [[[2, 1], [4, 1]], [[4, 3], [4, 5], [2, 5]]]);
+  assert.deepEqual(boundsOf(points), { x: 2, y: 1, w: 2, h: 4 });
+  assert.deepEqual(fitted(points, 100), { w: 50, h: 100, strokes: ["M0.0 0.0L50.0 0.0", "M50.0 50.0L50.0 100.0L0.0 100.0"] });
+});
+
+// The worker's stand-in: answers a load at once, a word with one stroke, a drawing with `drawing()`.
+const inkOf = ({ stored = null, words = null, loads = () => true, drawing = () => penned([[0, 0], [1, 1]]) } = {}) => {
+  const kept = new Map(stored ? [["ink-drawings", stored]] : []);
+  for (const [key, value] of Object.entries(words ? { "ink-words": words } : {})) kept.set(key, value);
+  const posted = [];
+  const worker = {
+    postMessage(m) {
+      posted.push(m);
+      const answer = m.write !== undefined ? { words: m.write.split(" ").map(() => penned([[0, 0], [1, 0]])) }
+        : m.draw !== undefined ? { points: drawing() } : loads(m.side) ? { ready: true } : { error: "not there" };
+      queueMicrotask(() => worker.onmessage({ data: { id: m.id, ...answer } }));
+    },
+  };
+  const ink = new Ink({ store: { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) }, spawn: () => worker });
+  return { ink, posted, kept, settle: () => new Promise((done) => setTimeout(done, 5)) };
+};
+
+test("the handwriting model loads by itself, and the drawing model only after a yes", async () => {
+  const { ink, posted, kept, settle } = inkOf();
+  assert.equal(await ink.word("Decisions"), null);
+  await ink.start();
+  await settle();
+  assert.deepEqual([ink.hand, ink.drawing, ink.wants], ["ready", "idle", null]);
+  assert.deepEqual(posted.map((m) => m.side), ["hand"]);
+  assert.equal(ink.take(100), null);
+  assert.equal(ink.glyph("Action"), undefined);
+  assert.deepEqual(await ink.word("Action"), { w: 1000, strokes: [[0, 0, 1000, 0]] });
+  assert.equal(ink.glyph("Action"), await ink.word("Action"));
+  assert.equal(await ink.word("Risks:"), null);
+  assert.equal(posted.filter((m) => m.write !== undefined).length, 1);
+  ink.answer(true);
+  await settle();
+  assert.equal(kept.get("ink-drawings"), "yes");
+  assert.equal(ink.drawing, "ready");
+  assert.deepEqual(ink.take(100), { w: 100, h: 100, strokes: ["M0.0 0.0L100.0 100.0"], said: null });
+});
+
+test("a no is kept and fetches nothing, and a yes from an earlier visit fetches without asking", async () => {
+  const refused = inkOf();
+  await refused.ink.start();
+  refused.ink.answer(false);
+  await refused.settle();
+  assert.equal(refused.kept.get("ink-drawings"), "no");
+  assert.equal(refused.posted.some((m) => m.side === "draw"), false);
+  const back = inkOf({ stored: "yes" });
+  await back.ink.start();
+  await back.settle();
+  assert.equal(back.ink.drawing, "ready");
+});
+
+test("a glyph written on an earlier visit, in the same hand, is not written again", async () => {
+  const made = { w: 10, strokes: [[0, 0, 10, 0]] };
+  const { ink, posted } = inkOf({ words: JSON.stringify({ hand: "xnhd2", words: { Decisions: made } }) });
+  await ink.start();
+  assert.deepEqual(await ink.word("Decisions"), made);
+  assert.equal(posted.some((m) => m.write !== undefined), false);
+  const other = inkOf({ words: JSON.stringify({ hand: "another", words: { Decisions: made } }) });
+  assert.equal(other.ink.glyph("Decisions"), undefined);
+});
+
+test("the pen is asked to draw slivingdoc's lines, the notebook's titles and the notes' phrases, each once", async () => {
+  assert.deepEqual(phrases("---\ntitle: x\n---\n## Decisions\n- Ship the **peek** on Friday. Nobody objects\n- [Ask Ada](http://a.b) about it; ok\n1) a b c d e f g h i\n"),
+    ["Ship the peek on Friday", "Nobody objects", "Ask Ada about it"]);
+  const offered = promptsFrom({
+    log: [{ text: "clai writes /tmp/a" }, { text: "slivingdoc writes /notebook/daily.md" }],
+    titles: ["Daily sync", undefined, "Daily sync"], notes: [undefined, "Ship the peek."],
+  });
+  assert.deepEqual(offered, ["slivingdoc writes /notebook/daily.md", "Daily sync", "Ship the peek"]);
+  const { ink, posted, settle } = inkOf({ stored: "yes" });
+  ink.context = () => ["Daily sync"];
+  const chance = Math.random;
+  Math.random = () => 0;
+  try {
+    await ink.start();
+    await settle();
+  } finally {
+    Math.random = chance;
+  }
+  const asked = posted.filter((m) => m.draw !== undefined).map((m) => m.draw);
+  assert.equal(asked.filter((text) => text === "Daily sync").length, 1);
+  assert.equal(asked.length, 3);
+  assert.equal(ink.take(100).said, "Daily sync");
+});
+
+test("a model that does not load, or draws nothing, leaves the pad to its font and its own doodles", async () => {
+  const none = inkOf({ loads: () => false });
+  await none.ink.start();
+  assert.equal(none.ink.hand, "failed");
+  assert.equal(await none.ink.word("Decisions"), null);
+  const tangled = inkOf({ stored: "yes", drawing: () => null });
+  await tangled.ink.start();
+  await tangled.settle();
+  assert.equal(tangled.posted.filter((m) => m.draw !== undefined).length, 6);
+  assert.equal(tangled.ink.take(100), null);
 });

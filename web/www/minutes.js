@@ -3300,9 +3300,12 @@ export class Minutes {
     const erasing = erasable && !this.removing && this.deleting === c.path;
     $("#delete-note").hidden = !erasing;
     if (erasing) $("#delete-said").textContent = deleteWarning(this.connected, Boolean(this.player.blob), this.fixes?.count ?? 0);
-    const replacing = Boolean(c) && (this.removing || this.jobs.some((j) => !j.done && j.again === c.path));
+    // The notes being transcribed again are put away until the new ones come, which leaves the pad to the pen's doodles.
+    const again = Boolean(c) && this.jobs.some((j) => !j.done && j.again === c.path);
+    const replacing = Boolean(c) && (this.removing || again);
     $(".cards").inert = replacing;
-    $(".cards").classList.toggle("replacing", replacing);
+    $(".cards").classList.toggle("replacing", replacing && !again);
+    $(".cards").classList.toggle("again", again);
   }
 
   // The post-it of corrections: how many, the offer to make one everywhere, and saving them.

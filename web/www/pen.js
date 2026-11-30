@@ -55,6 +55,35 @@ const PICKS = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5];
 // The markup of pen `kind` at `scale`, held at an angle as a hand holds it.
 export const penMarkup = (kind, scale = 0.6) => `<g transform="scale(${n(scale)}) rotate(28)">${KINDS[kind]}</g>`;
 
+// The strokes of `path`, each a path of its own after it, in the order they are drawn. The dashes
+// that draw a path in start anew at each "M", so a path of several strokes would show a part of
+// every stroke at once, ahead of the pen.
+export function strokesIn(path) {
+  const [first, ...rest] = path.getAttribute("d").split(/(?=M)/).filter((d) => d.trim());
+  if (!rest.length) return [path];
+  path.setAttribute("d", first);
+  const strokes = [path];
+  for (const d of rest) {
+    const stroke = path.cloneNode(false);
+    stroke.setAttribute("d", d);
+    strokes.at(-1).after(stroke);
+    strokes.push(stroke);
+  }
+  return strokes;
+}
+
+// Draws `strokes` one after another with `draw(stroke, ms, first)`, each for its share of `ms` by
+// its length; a stroke shows only once the pen is on it.
+export async function inTurn(strokes, ms, draw) {
+  const lengths = strokes.map((stroke) => stroke.getTotalLength());
+  const all = lengths.reduce((sum, length) => sum + length, 0) || 1;
+  for (const stroke of strokes.slice(1)) stroke.style.visibility = "hidden";
+  for (const [i, stroke] of strokes.entries()) {
+    stroke.style.visibility = "";
+    await draw(stroke, (ms * lengths[i]) / all, i === 0);
+  }
+}
+
 // Client rects of text, as the lines they make up: rects whose middles are within half a
 // line of each other are one line, from the leftmost to the rightmost.
 export function groupLines(rects) {
@@ -245,7 +274,13 @@ export class Pens {
 
   // `pen` draws `path` (an SVG path on the page) over `ms`, its tip on the stroke's end, after a
   // hop to where it begins (of `hop` ms, if given).
+  // Draws `path`, or the strokes of one (strokesIn), in `ms`, the pen's tip on the stroke's end.
   async draw(pen, path, ms, live = () => true, hop = null) {
+    const strokes = [path].flat().flatMap(strokesIn);
+    await inTurn(strokes, ms, (stroke, part, first) => this.drawStroke(pen, stroke, part, live, first ? hop : null));
+  }
+
+  async drawStroke(pen, path, ms, live, hop) {
     const length = path.getTotalLength();
     path.style.strokeDasharray = `${length} ${length}`;
     path.style.strokeDashoffset = length;

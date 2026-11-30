@@ -17,8 +17,9 @@ with SIGINT. In the page:
 | `/run/audio/tab` | `browser-tab.monitor` | The audio of the screen or tab shared from the checklist. Listed only while something is shared, so clai's `audio_sources` says `system_audio: unavailable` before |
 | `/run/audio/devN` | `browser-devN`, or `browser-devN.monitor` | Each other audio input of the browser's. On Linux, PipeWire and PulseAudio offer each output's "Monitor of ..." as one, which holds what the computer plays, a meeting app's audio included: it is a sink's monitor here too, and the first is the default sink |
 
-The page asks for the microphone when it loads, which is what lets the browser name its audio
-inputs (if that was refused or dismissed, **Allow the mic** on the checklist asks again), and adds
+**Allow the mic**, on the checklist before a recording, asks for the microphone, which is what lets
+the browser name its audio inputs. The page never asks at launch; once the microphone is allowed,
+a later visit finds the inputs without asking. The page adds
 each to `/run/audio`; `/run/audio/devices` lists them, a `name<TAB>label` line
 each. clai's `audio_sources` then sees them all. In the app the query names the inputs the
 checklist set up ([app.md](app.md), Start recording), so the agent records those; run from the

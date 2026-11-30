@@ -44,8 +44,9 @@ export class AudioInputs {
   // AudioContext, `now` and `sleep` the clock that hearShare waits on.
   constructor({
     send, notice, changed = () => {}, relist = () => {}, media = globalThis.navigator?.mediaDevices, Context = globalThis.AudioContext,
-    now = () => Date.now(), sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+    now = () => Date.now(), sleep = (ms) => new Promise((done) => setTimeout(done, ms)), permissions = globalThis.navigator?.permissions,
   }) {
+    this.permissions = permissions;
     this.now = now;
     this.sleep = sleep;
     this.send = send;
@@ -62,6 +63,15 @@ export class AudioInputs {
     this.devices = new Map();
     // The screen or tab shared from the button: its stream and what it is, until it ends.
     this.shared = null;
+  }
+
+  // Whether the user already let this site use the microphone, so that asking for it shows nothing.
+  async allowed() {
+    try {
+      return (await this.permissions.query({ name: "microphone" })).state === "granted";
+    } catch {
+      return false;
+    }
   }
 
   // Asks for the microphone, which lets the browser name its audio inputs: "mic", the default,

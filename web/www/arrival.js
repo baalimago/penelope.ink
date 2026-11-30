@@ -15,7 +15,7 @@
 // the class "arrived" when the page does (the body gets "app-arrived" with it, which shows the
 // header's chips), and the event "arrived" once the page's pieces are written in.
 
-import { Pens } from "./pen.js";
+import { Pens, strokesIn } from "./pen.js";
 import { SHAPES } from "./doodles.js";
 import { ORDER } from "./loadplan.js";
 
@@ -26,15 +26,18 @@ export const CHECKLIST = [
   { id: "penelope", text: "Wake Penelope", done: ({ left }) => !left.includes("agent") },
   { id: "login", text: "Look for your slivingdoc login", done: ({ phase }) => !["booting", "checking"].includes(phase) },
   { id: "notes", text: "Fetch your notes", done: ({ phase }) => phase === "ready" },
+  // The handwriting model (ink.js); one that did not load leaves the pad to its font.
+  { id: "hand", text: "Fetch the pen's handwriting", done: ({ ink }) => ink === "ready" || ink === "failed" },
   { id: "recorder", text: "Get the recorder ready", done: ({ left }) => !left.includes("record") },
   { id: "tools", text: "Pack Penelope's search tools", done: ({ left }) => !left.includes("extras") },
 ];
 
 // The ids of the lines done, for #app's data-phase and body's data-loading (main.js: the stages not
-// ready yet, space-separated; before the machine's first report there is none, and nothing is ready).
-export function doneLines(phase = "booting", loading = undefined) {
+// ready yet, space-separated; before the machine's first report there is none, and nothing is ready)
+// and body's data-ink (main.js: how far the handwriting model is).
+export function doneLines(phase = "booting", loading = undefined, ink = undefined) {
   const left = loading === undefined ? [...ORDER] : loading.split(" ").filter(Boolean);
-  return new Set(CHECKLIST.filter((line) => line.done({ phase, left })).map((line) => line.id));
+  return new Set(CHECKLIST.filter((line) => line.done({ phase, left, ink })).map((line) => line.id));
 }
 
 // Whether `rect` shows through every one of `clips` (the window, and each box that scrolls or
@@ -117,7 +120,7 @@ export class Arrival {
   }
 
   get done() {
-    return doneLines(this.app.dataset.phase, this.doc.body.dataset.loading);
+    return doneLines(this.app.dataset.phase, this.doc.body.dataset.loading, this.doc.body.dataset.ink);
   }
 
   // The checklist gives way before every line is ticked only when what loads failed, so that the
@@ -236,9 +239,9 @@ export class Arrival {
   // Rubs out the older half of what is drawn below the checklist.
   async clearOldest() {
     const old = this.doodles.splice(0, Math.max(1, Math.ceil(this.doodles.length / 2)));
-    for (const d of old) d.path.classList.add("gone");
+    for (const d of old) for (const stroke of d.strokes) stroke.classList.add("gone");
     await sleep(400);
-    for (const d of old) d.path.remove();
+    for (const d of old) for (const stroke of d.strokes) stroke.remove();
   }
 
   // One doodle below the checklist, rubbing out the oldest when there is no room; cut short when
@@ -257,8 +260,9 @@ export class Arrival {
     if (!spot) return this.doodles.length ? this.clearOldest() : sleep(300);
     const path = this.path(shape.d(shape.w, shape.h), "doodle");
     path.setAttribute("transform", `translate(${spot.x.toFixed(1)} ${spot.y.toFixed(1)}) scale(${scale.toFixed(2)})`);
-    this.doodles.push({ ...spot, path });
-    await this.pens.draw(this.pen, path, rand(1300, 1900), () => !this.over);
+    const strokes = strokesIn(path);
+    this.doodles.push({ ...spot, strokes });
+    await this.pens.draw(this.pen, strokes, rand(1300, 1900), () => !this.over);
   }
 
   async erase() {

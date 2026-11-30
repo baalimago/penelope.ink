@@ -55,7 +55,7 @@ Chrome or Edge 137 or later on a computer; Firefox and Safari cannot run the mac
   transcript names them by their voice. With nobody ticked, every confirmed voice in the library is
   tried.
 - The post-it "Before you record":
-  - **Allow the mic**.
+  - **Allow the mic**: the browser asks for the microphone here, not when the app opens.
   - **Share a tab with your call**: pick the call's tab or screen, with its audio shared.
   - **Hear the call's sound** ticks itself once sound comes through.
   - **Or skip it: record the mic only**, for a meeting in the room. **Stop sharing** ends the share.
@@ -108,7 +108,8 @@ Chrome or Edge 137 or later on a computer; Firefox and Safari cannot run the mac
     transcript in place of these. A post-it asks first: **Transcribe again** or
     **Keep these notes**. The user's corrections are replaced; signed in to slivingdoc the old
     version stays in the notebook's history there, while a notebook kept in this browser keeps none.
-    It runs like any other run, under **In progress**.
+    It runs like any other run, under **In progress**. While it runs the old summary and
+    transcript are put away, and the pen doodles on the pad; they come back if the run fails.
 - Correcting the transcript:
   - A click on the words corrects them in place; on the speaker, reassigns the line; on the time,
     plays the line from the recording this browser kept.
@@ -138,6 +139,15 @@ Chrome or Edge 137 or later on a computer; Firefox and Safari cannot run the mac
   pointer becomes the pen, and dragging on the pad draws in blue ink, beside the pencil's own
   doodles; Ctrl+Z takes back the last stroke. **Put it down**, or Escape, puts it back, and the pad's
   buttons work again. The ink stays on the page until the user goes to another page.
+- Above that pen the app asks once: "Want the pen to draw real doodles?" **Yes, fetch it** downloads
+  a 76 MB drawing model, once, and the pen's doodles are then drawings by that model (a cup, a
+  bird, a sailboat). **No thanks** keeps the pen's own shapes. A phone is not asked.
+  Some of those drawings are the model's try at a line from the meeting: a meeting's title, a
+  phrase of the summary, or what slivingdoc just did, written under the drawing. They are often
+  wrong, which is the joke.
+- The notes the pen scribbles while it doodles are in real handwriting, by a small model (6 MB)
+  that loads as the app opens ("Fetch the pen's handwriting" on the first checklist). The page's
+  own text is in the pad's font.
 - Rest the pointer near her and she may jump at it, chew it up and gulp it down (it comes back); one
   out of her reach she snaps at and misses.
 - With a meeting open she can correct it: what she changes shows in pen, to keep with **Save** or
