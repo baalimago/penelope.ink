@@ -244,7 +244,7 @@ body:not(.app-arrived) .top .chips { visibility: hidden; }
 @keyframes turn-up { to { transform: rotateX(85deg); } }
 /* Back in the pad: the earlier page comes down over the binding onto a still copy of the one left. */
 .page-under { position: fixed; z-index: 19; height: var(--tall); overflow: hidden; pointer-events: none; }
-.page-under > .content { height: var(--tall); }
+.page-under > .content { height: var(--tall); margin: 0; }
 .page-under *, .page-under *::before { animation: none !important; }
 /* Only the whole leaf comes down; its lower half bends as it does going up, played backwards. */
 .page-turn.back > .turn-leaf { animation-name: turn-down; animation-timing-function: cubic-bezier(.65, 0, .65, .9); }

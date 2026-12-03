@@ -1912,7 +1912,12 @@ export class Minutes {
   }
 
   async open(meeting, followUp = false, log = null) {
-    const files = await this.readMeeting(meeting.path, `Open ${meeting.title}`, followUp, log);
+    // Read before the page turns, so the page is drawn whole once.
+    const [files, reviewing, blob] = await Promise.all([
+      this.readMeeting(meeting.path, `Open ${meeting.title}`, followUp, log),
+      this.readReview(meeting.path),
+      this.recordings.get(meeting.path),
+    ]);
     if (!files) return this.status(`Could not read ${meeting.path}.`);
     const note = parseNote(files.summary);
     this.recording = null;
@@ -1931,9 +1936,9 @@ export class Minutes {
     this.historyItems = null;
     this.deleting = null;
     this.status("");
-    this.show("meeting", !followUp);
-    await this.loadReview();
-    await this.showRecording(meeting.path, this.current.title, meeting.date);
+    this.reviewLoads = (this.reviewLoads ?? 0) + 1;
+    this.reviewing = reviewing;
+    this.show("meeting", !followUp, () => this.setRecording(blob, meeting.path, this.current.title, meeting.date));
   }
 
   // The recording the agent made for a meeting, from the machine into the browser's storage.
@@ -1953,10 +1958,14 @@ export class Minutes {
   // The recording kept under `key` at the top of the meeting, which downloads named for `title` and `date`.
   async showRecording(key, title = "recording", date = null) {
     const blob = key === null ? null : await this.recordings.get(key);
+    this.setRecording(blob, key, title, date);
+    this.render();
+  }
+
+  setRecording(blob, key, title = "recording", date = null) {
     this.proof.setPlayable(false);
     this.player.show(blob, recordingName(title, date), key);
     this.proof.setPlayable(Boolean(blob));
-    this.render();
   }
 
   // The recording kept under `key`, back on the machine at `path`: a run's arguments hold 2 MiB in all.
@@ -2426,10 +2435,15 @@ export class Minutes {
   async loadReview() {
     const path = this.current?.path ?? null;
     const n = (this.reviewLoads = (this.reviewLoads ?? 0) + 1);
-    const [kept, people] = await Promise.all([path ? (this.segments?.get(path) ?? null) : null, this.voices?.people() ?? []]);
+    const reviewing = await this.readReview(path);
     if (n !== this.reviewLoads || (this.current?.path ?? null) !== path) return;
-    this.reviewing = { path, kept, people };
+    this.reviewing = reviewing;
     this.renderMeeting();
+  }
+
+  async readReview(path) {
+    const [kept, people] = await Promise.all([path ? (this.segments?.get(path) ?? null) : null, this.voices?.people() ?? []]);
+    return { path, kept, people };
   }
 
   // P1: the kept library goes on the machine before a run or a voices command; when it cannot, the run goes on (record.13).
@@ -3129,7 +3143,10 @@ export class Minutes {
   }
 
   // A job from the list, in the meeting view.
-  viewJob(job) {
+  async viewJob(job) {
+    if (this.blocked()) return;
+    const key = job.kept ?? null;
+    const blob = key === null ? null : await this.recordings.get(key);
     if (this.blocked()) return;
     this.current = null;
     this.fixes = null;
@@ -3137,8 +3154,7 @@ export class Minutes {
     this.historyItems = null;
     this.recording = job;
     this.status("");
-    this.show("meeting", true);
-    this.showRecording(job.kept ?? null, job.title, job.startedAt);
+    this.show("meeting", true, () => this.setRecording(blob, key, job.title, job.startedAt));
   }
 
   get pace() {
@@ -3343,7 +3359,8 @@ export class Minutes {
   }
 
   // `turn`: the user went there, so a page about something else turns the pad's page.
-  show(view, turn = false) {
+  // `first` runs after the old page is copied and before the new one is drawn.
+  show(view, turn = false, first = null) {
     this.view = view;
     if (view === "record") this.drawPeople();
     const next = pageOf(view, this.current, this.recording);
@@ -3352,10 +3369,12 @@ export class Minutes {
       const landed = turnPage(this.$(".content"), turnsBack(this.page, next));
       // The ink on the old page goes with it (sketch.js).
       this.$(".content").dispatchEvent(new Event("pageturn"));
+      first?.();
       this.render();
       landed();
       return;
     }
+    first?.();
     this.render();
   }
 

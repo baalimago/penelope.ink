@@ -1878,7 +1878,22 @@ async function checkKnownPeople(page) {
 
       // Both overrules succeed with the weekly sync opened meanwhile: neither meeting is renamed, and the terminal says the rename was not saved.
       await sh("rm -f /tmp/standin/refuse");
-      await page.evaluate((p) => window.minutes.open(window.minutes.meetings.find((m) => m.path === p)), SUMMARY("two-clips"));
+      // The page that turns in holds the review already: its rows do not come after the turn.
+      const whole = await page.evaluate(async (p) => {
+        const m = window.minutes;
+        const rows = () => [...document.querySelectorAll("#speakers:not([hidden]) .speaker")].filter((el) => !el.closest(".page-turn, .page-under")).length;
+        let turned = -1;
+        m.show = function (...args) {
+          Object.getPrototypeOf(m).show.apply(this, args);
+          turned = rows();
+        };
+        await m.open(m.meetings.find((x) => x.path === p));
+        delete m.show;
+        await new Promise((done) => setTimeout(done, 300));
+        return { turned, settled: rows() };
+      }, SUMMARY("two-clips"));
+      console.log(`known people, the review is on the page that turns in: ${JSON.stringify(whole)}`);
+      if (whole.turned < 1 || whole.turned !== whole.settled) fail("the review's rows came after the meeting's page had turned");
       const back = await reviewed();
       before = await told(NOT_SAVED);
       calls = (await voicesCalls()).length;
