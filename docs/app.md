@@ -97,7 +97,9 @@ it, and the failure shows on the peek's terminal.
 | Save (on the corrections' post-it) | `printf %s "$1" > <summary>` and the same for the transcript, the corrected files reaching bash as its arguments, each correction placed by its line's text in the file as it is now; then, with slivingdoc, `slivingdoc commit -m 'Minutes: corrections to <title>'`. A commit that fails puts the files back; one that conflicts keeps the other side's lines and commits again, so no conflict block stays in the notebook. Leaving the meeting waits until the corrections are saved or dropped |
 | history | `slivingdoc log` |
 | Sign out | `slivingdoc logout`: the site revokes the key and the login is forgotten, here and on the machine |
-| Change space (beside Sign out, once the login lists more than one) | `slivingdoc -json space --page-size 1000` lists the login's spaces that a meeting can go to, and the one it defaults to (`parseSpaces` in `minutes.js` reads the `space.list` records); picking one runs `slivingdoc space <name>` and puts the name in the machine's `SLIVINGDOC_SPACE`, which every slivingdoc run in the machine then names, because the notebook's folder remembers the space it pulled and that record outranks the login's default. This browser keeps the name too (`minutes.slivingdoc-space`). The app asks the same way when the login has no default space yet |
+| Change space (beside the header's slivingdoc chip, which names the space in use; in the sidebar on a narrow screen; once the login lists more than one) | `slivingdoc -json space --page-size 1000` lists the login's spaces that a meeting can go to, and the one it defaults to (`parseSpaces` in `minutes.js` reads the `space.list` records); picking one runs `slivingdoc space <name>` and puts the name in the machine's `SLIVINGDOC_SPACE`, which every slivingdoc run in the machine then names, because the notebook's folder remembers the space it pulled and that record outranks the login's default. A swap also parks the notebook folder of the space left in `~/notebook-spaces/<space>` and brings back the one parked for the space picked (`swapNotebook`), because slivingdoc refuses a first pull into a folder that holds another notebook's files; so the next pull fills an empty `~/notebook`, and nothing is copied between spaces. This browser keeps the name too (`minutes.slivingdoc-space`). The app asks the same way when the login has no default space yet |
+| Learn this notebook (a card on the pad, in a slivingdoc notebook that has a `README.md` and no `penelope.md`) | The agent, asked `surveyQuery` (`layout.js`): it reads the notebook's README and index files and answers with a layout as JSON. The app checks it (`replyLayout`), writes `penelope.md` and runs `slivingdoc commit`, then lists the meetings by it. Not now is remembered for the space in this browser (`minutes.layout-not-now`) |
+| Bring them here (a card on the pad after a change of space, when the space left had meetings) | `cp` from the parked folder `~/notebook-spaces/<space>` into `~/notebook`, each note at its path under the notes' folder of this notebook's layout and its transcript where both layouts keep one (`bringPlan`, `bringLine`); a file that is here already is left alone. Then `slivingdoc commit -m 'Minutes: <n> meetings brought from <space>'`. The meetings stay in the space left too |
 
 ## The agent and the AI providers
 
@@ -137,6 +139,45 @@ gets `SLIVINGDOC_TOKEN`, and `~/notebook` is a local copy of the hosted notebook
 pulls it first, the agent writes its files there through its slivingdoc server (which may commit
 them itself), and the end of each run, Save and Transcribe again run `slivingdoc commit`, which
 publishes them and keeps the notebook's history.
+
+### Where a notebook keeps its meetings
+
+The app holds a meeting as a title, a date, a summary and perhaps a transcript, and names no folder
+of the notebook itself: `web/www/layout.js` maps between the two. A layout is data, and a
+slivingdoc notebook may state its own in `penelope.md` at its root, in the file's first `json`
+block (the rest of the file is for people). The app reads it after each pull (`takeLayout`), lists
+and files by it, and tells the agent of it in the query (`notebookFormat`).
+
+````markdown
+```json
+{
+  "notes": "meetings",
+  "skip": ["index.md", "README.md"],
+  "transcript": null,
+  "filing": "One folder per team under meetings/. Add a link line to that folder's index.md."
+}
+```
+````
+
+| Key | What it says | Without it |
+| --- | --- | --- |
+| `notes` | The folder the meetings' notes are under, at any depth. Each markdown file there is a meeting | required |
+| `skip` | File names under it that are never a meeting | none |
+| `transcript` | Where a note's transcript is, `{path}` being the note's path under `notes` without `.md`; a transcript under `notes` is not listed as a meeting. `null`: the notebook keeps no transcripts, the app files none, and proofreading has the summary only | `null` |
+| `filing` | The notebook's own conventions for a new meeting, in words. The agent is told they come before the app's own form | none |
+
+Nobody has to write the file by hand: in a notebook with a `README.md` and no `penelope.md`, the
+pad offers **Learn this notebook**, and the agent reads the notebook's conventions and proposes the
+layout, which the app checks and commits. The agent only proposes; listing, reading and filing by a
+layout are the app's own and need no agent.
+
+A notebook without the file is kept by Penelope's own layout: `meetings/summaries` and
+`meetings/transcripts/{path}.md`. That is all a layout asks: a meeting is one markdown file under
+one folder. Its title is the front matter's `title`, else its first heading, else its file name;
+its date the front matter's `date`, else the start its file name begins with
+(`2026-10-30T08-00Z` or `2026-10-30T08-00-00Z`). A `penelope.md` the app cannot use puts up a note
+that says why, and Penelope's own layout stands in. Notes kept in this browser, without slivingdoc,
+always use Penelope's own.
 
 When an agent run ends, the app first takes the recording off the machine into IndexedDB, whatever
 became of the run, so a failed transcription or a reload cannot lose it. It then files the

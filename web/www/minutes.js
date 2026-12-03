@@ -4,7 +4,7 @@
 // answers it and reads the notebook, which programs send it through /run/page/out.
 
 import { bytes, mask } from "./hood.js";
-import { notePath, renderMarkdown } from "./markdown.js";
+import { notePath, renderMarkdown, useLayout } from "./markdown.js";
 import { audioLimits, isPhone } from "./audio.js";
 import { AgentRun, problemOf } from "./agent.js";
 import { RecordPrinter } from "./records.js";
@@ -14,6 +14,10 @@ import { PROVIDERS, SIGNIN_CHANNEL, activeProvider, authorizeUrl, exchangeCode, 
 import { RunLog, logName } from "./runlog.js";
 import { restoreBatches } from "./notebookkeeper.js";
 import {
+  DEFAULT_LAYOUT, LAYOUT_FILE, bringPlan, filedAs, isNote, layoutFile, listLine, noteFor, noteOf, notePattern, parseLayout, replyLayout, sameLayout,
+  surveyQuery, transcriptOf,
+} from "./layout.js";
+import {
   MCP_SERVERS, STORED_MCP, discover, exchangeSignin, mcpServerById, mcpState, register, revokeSignin, signinUrl, tokenName, withServers,
 } from "./connections.js";
 import { Popout, running, statusIcon, tabStatus } from "./popout.js";
@@ -21,7 +25,7 @@ import { Player, recordingName } from "./player.js";
 import { toBase64 } from "./recordings.js";
 import { pageOf, turnPage, turnsBack, turnsPage } from "./pageturn.js";
 import {
-  PACE, PROVIDER_PACE, audioSeconds, clock, estimate, jobStatus, learnPace, leftText, listedJobs, newJob, recordingJob, stopFileOf, summaryOf, takeRecord,
+  PACE, PROVIDER_PACE, audioSeconds, clock, estimate, jobStatus, learnPace, leftText, listedJobs, newJob, recordingJob, stopFileOf, takeRecord,
   transcribeDetail,
 } from "./jobs.js";
 
@@ -168,24 +172,43 @@ export function choosingStep(choice, i, count) {
 export const SILENCE_SECONDS = 300;
 // How long a recorded shared tab may stay silent before the app asks if it is the right one.
 export const QUIET_MS = 60_000;
-const MEETING_FILES =
-  "meetings/summaries/<start>_<slug>.md and meetings/transcripts/<start>_<slug>.md, " +
-  "<start> in the form 2026-10-30T08-00Z. Begin each with front matter holding title, date " +
-  "(ISO 8601) and duration (minutes). Give the transcript file its front matter only: when you finish, the app " +
-  "puts audio_transcribe's output below it word for word, so never write or rewrite the transcript's lines, and never " +
-  "copy, move or paste the transcription into the file, not even from a file a long tool output was saved in. " +
+const RECORD_TO =
   "Record with audio_record's dir set to /tmp/recordings, " +
   `so the audio stays out of the notebook, and its silence_timeout_seconds set to ${SILENCE_SECONDS}: ` +
   "a meeting has quiet stretches, and the user stops the recording. In the summary, name a speaker only when the recording " +
-  "makes clear who it is; otherwise use the transcription's labels (Speaker A, Speaker B) and do not ask: the app " +
-  "asks the user who they are.";
+  "makes clear who it is; otherwise use the transcription's labels (Speaker A, Speaker B) and do not ask";
 
-export function notebookFormat(connected) {
+// How many files a meeting is in `layout`, and what the agent is told about them.
+function meetingFiles(layout) {
+  const { note, transcript } = filedAs(layout);
+  // What the notebook states for itself (layout.js, LAYOUT_FILE) comes before the app's own form.
+  const own = layout.filing ? ` This notebook has conventions of its own, and they come first where they differ from the above: ${layout.filing}` : "";
+  if (!transcript) {
+    return {
+      count: "one file",
+      text: `${note}, <start> in the form 2026-10-30T08-00Z. Begin it with front matter holding title, date ` +
+        "(ISO 8601) and duration (minutes). This notebook keeps no transcripts: file none, and never copy, move or paste the " +
+        `transcription into the notebook. ${RECORD_TO}.${own}`,
+    };
+  }
+  return {
+    count: "two files",
+    text: `${note} and ${transcript}, ` +
+      "<start> in the form 2026-10-30T08-00Z. Begin each with front matter holding title, date " +
+      "(ISO 8601) and duration (minutes). Give the transcript file its front matter only: when you finish, the app " +
+      "puts audio_transcribe's output below it word for word, so never write or rewrite the transcript's lines, and never " +
+      "copy, move or paste the transcription into the file, not even from a file a long tool output was saved in. " +
+      `${RECORD_TO}: the app asks the user who they are.${own}`,
+  };
+}
+
+export function notebookFormat(connected, layout = DEFAULT_LAYOUT) {
+  const { count, text } = meetingFiles(layout);
   return connected
-    ? `Notebook format for this app: keep each meeting in the slivingdoc notebook as two files, ${MEETING_FILES}`
+    ? `Notebook format for this app: keep each meeting in the slivingdoc notebook as ${count}, ${text}`
     : "Notebook format for this app: the user keeps their notes on this machine and chose not to sign in to " +
       "slivingdoc. Do not use slivingdoc, do not mention it and do not ask the user to sign in. Write each " +
-      `meeting as two files in the current directory, which is the notebook: ${MEETING_FILES}`;
+      `meeting as ${count} in the current directory, which is the notebook: ${text}`;
 }
 
 export const DEFAULTS = {
@@ -199,8 +222,8 @@ export const DEFAULTS = {
   // The slivingdoc space meetings go to, when the login has it.
   space: "notes",
   // The agent's query: the format, the meeting, then the inputs the user set up to record.
-  query: (title, details, connected, inputs = "") =>
-    `${notebookFormat(connected)}\n\nMeeting: ${title}.${details ? ` ${details}` : ""}${inputs ? `\n\n${inputs}` : ""}`,
+  query: (title, details, connected, inputs = "", layout = DEFAULT_LAYOUT) =>
+    `${notebookFormat(connected, layout)}\n\nMeeting: ${title}.${details ? ` ${details}` : ""}${inputs ? `\n\n${inputs}` : ""}`,
 };
 
 // What the agent records, as the checklist left it: the mic, and the computer's audio unless the user left it out.
@@ -275,22 +298,27 @@ export function describeFile(path) {
 
 // `2026-10-30T08-00Z`, the start in a notebook file's name, as a Date.
 export function startDate(start) {
-  const match = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)Z$/.exec(start ?? "");
-  return match ? new Date(`${match[1]}T${match[2]}:${match[3]}:00Z`) : null;
+  const match = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)(?:-(\d\d))?Z$/.exec(start ?? "");
+  return match ? new Date(`${match[1]}T${match[2]}:${match[3]}:${match[4] ?? "00"}Z`) : null;
 }
 
 // The meetings in what the list command sends: "@@ <path>" and the front matter under it.
-export function parseList(body) {
+export function parseList(body, layout = DEFAULT_LAYOUT) {
   const meetings = [];
   for (const chunk of body.split(/^@@ /m).slice(1)) {
     const at = chunk.indexOf("\n");
     const path = (at < 0 ? chunk : chunk.slice(0, at)).trim();
-    const { fields } = parseNote(`---\n${at < 0 ? "" : chunk.slice(at + 1).replace(/\n?---\s*$/, "")}\n---\n`);
+    // An index, or a transcript kept beside the notes, is no meeting.
+    if (!isNote(path, layout)) continue;
+    const rest = at < 0 ? "" : chunk.slice(at + 1);
+    // The note's first heading, which names a meeting whose front matter has no title.
+    const heading = /^@# # *(.*)$/m.exec(rest)?.[1].trim() ?? "";
+    const { fields } = parseNote(`---\n${rest.replace(/^@# .*$/m, "").replace(/\n?---\s*$/, "")}\n---\n`);
     const file = describeFile(path);
     const date = new Date(fields.date ?? "");
     meetings.push({
       path,
-      title: fields.title || file.title,
+      title: fields.title || heading || file.title,
       start: file.start,
       date: Number.isNaN(date.getTime()) ? startDate(file.start) : date,
       duration: Number.parseFloat(fields.duration) || null,
@@ -341,9 +369,9 @@ export function meetingMeta(m, now = new Date()) {
  * @param {string} reply
  * @returns {string[]}
  */
-export function summariesIn(reply) {
+export function summariesIn(reply, layout = DEFAULT_LAYOUT) {
   const paths = [...reply.matchAll(/\]\(([^)\s]+)\)|(file:\/\/[^\s\])]+)/g)].map((m) => notePath(m[1] ?? m[2].replace(/[.,;:!?]+$/, "")));
-  return [...new Set(paths.filter((p) => p?.startsWith("meetings/summaries/")))];
+  return [...new Set(paths.filter((p) => p && isNote(p, layout)))];
 }
 
 // The sign-in page and code in what `slivingdoc login` printed so far, once it printed them.
@@ -413,10 +441,47 @@ export function parseSpaces(json) {
   return { names: rows.map((row) => row.name), current: rows.find((row) => row.default)?.name ?? null };
 }
 
+// The shell line that swaps the notebook folder to another space: slivingdoc counts a pull as a
+// folder's first for each space, and refuses a first pull into a folder that holds another
+// notebook's files (DIRECTORY_NOT_EMPTY). So the folder of the space left is parked beside it,
+// uncommitted files and all, and the one parked for the space picked, if any, comes back.
+export function swapNotebook(notebook, from, to) {
+  const parked = (space) => parkedNotebook(notebook, space);
+  return `mkdir -p ${notebook}-spaces && { [ ! -d ${notebook} ] || mv ${notebook} ${parked(from)}; } && ` +
+    `{ [ ! -d ${parked(to)} ] || mv ${parked(to)} ${notebook}; }`;
+}
+
+// Where the notebook folder of a space that is not in use is parked.
+export const parkedNotebook = (notebook, space) => `${notebook}-spaces/${quote(space)}`;
+
+// The shell lines, run in the notebook, that copy `pairs` ([path in the parked notebook, path here],
+// bringPlan) from `parked`, leave alone what is here already, and print each path they made.
+export function bringLine(parked, pairs) {
+  return pairs.map(([from, to]) =>
+    `[ -e ${quote(to)} ] || { mkdir -p ${quote(to.slice(0, to.lastIndexOf("/")))} && cp ${parked}/${quote(from)} ${quote(to)} 2>/dev/null && echo ${quote(to)}; }`).join("; ");
+}
+
+// What the bring card says of the meetings left in the space `from`.
+export function bringSaid(count, from, to) {
+  return `${count === 1 ? "The meeting" : `The ${count} meetings`} of ${from} ${count === 1 ? "is" : "are"} still on this machine. ` +
+    `Penelope can copy ${count === 1 ? "it" : "them"} into ${to}; ${count === 1 ? "it stays" : "they stay"} in ${from} too.`;
+}
+
 // Whether slivingdoc can name the notebook of this login: a token names its own space for one run,
 // and a stored login's space is known once it is listed.
 export function spaceKnown(login, currentSpace) {
   return login === null || currentSpace !== null;
+}
+
+// The header chip and the sidebar line for the notebook, each naming the space in use once known.
+export function notebookChip(login, connected, space) {
+  if (!connected) return "slivingdoc: local notebook";
+  return `slivingdoc: ${login ?? "connected"}${space ? ` · space ${space}` : ""}`;
+}
+
+export function notebookStatus(connected, space) {
+  if (!connected) return "Notebook: in this browser";
+  return `Notebook: slivingdoc${space ? `, space ${space}` : ""}`;
 }
 
 // Whether the picker's options no longer match the names listed: a shorter listing leaves the
@@ -521,6 +586,8 @@ const RECORDING_PART = 1_200_000;
 const CREDENTIALS = "~/.config/slivingdoc/credentials.json";
 const STORED_LOGIN = "minutes.slivingdoc-credentials";
 const STORED_SPACE = "minutes.slivingdoc-space";
+// The spaces whose README the user chose not to have read, a JSON list.
+const STORED_UNLEARNED = "minutes.layout-not-now";
 const STORED_TRUST = "minutes.clai-trust";
 const PROVIDER_HOSTS = new Set(PROVIDERS.flatMap((p) => p.hosts));
 // Set once the user chose to keep the notes in this browser: the sign-in note then stays away.
@@ -534,8 +601,6 @@ const MCP_AUTH = "mcpAuth";
 // spaces, its login, its log), it runs as it is.
 const SLIVINGDOC = "LOG_LEVEL=debug slivingdoc";
 
-const transcriptOf = (summary) => summary.replace("meetings/summaries/", "meetings/transcripts/");
-
 // The run whose conversation goes on about the meeting filed at `path`: the newest run that filed
 // it or was about it and saved a conversation, or null when no run of this tab did (clai keeps
 // conversations only in the tab's machine, so after a reload there is none). A reply takes the
@@ -548,11 +613,11 @@ export function conversationOf(jobs, path) {
 export const againPath = (path) => `/tmp/recordings/again-${path.split("/").at(-1).replace(/\.md$/, "").replace(/[^\w.-]+/g, "-")}.wav`;
 
 // What the agent is told to transcribe the meeting filed at `path` again from `audio`, over its notes.
-export const againText = (audio, path) =>
+export const againText = (audio, path, layout = DEFAULT_LAYOUT) =>
   `The recording of this meeting is already made and is the file ${audio}. Do not record again and do not ask for one: ` +
-  `transcribe that file with audio_transcribe. The meeting is filed as ${path} and ${transcriptOf(path)}: read the ` +
+  `transcribe that file with audio_transcribe. The meeting is filed as ${[path, transcriptOf(path, layout)].filter(Boolean).join(" and ")}: read the ` +
   "summary for who the speakers are, then write the new summary over it, keeping its front matter's title, date and " +
-  "duration, and leave the transcript file to the app. File nothing under another name.";
+  `duration, and ${transcriptOf(path, layout) ? "leave the transcript file to the app" : "file no transcript"}. File nothing under another name.`;
 
 // What Transcribe again asks before it replaces the notes, where the notebook does or does not keep a history.
 export const againWarning = (connected) =>
@@ -698,6 +763,14 @@ export class Minutes {
     this.spaces = null;
     this.currentSpace = null;
     this.pickingSpace = false;
+    // How the notebook in use keeps a meeting's files (layout.js).
+    this.layout = DEFAULT_LAYOUT;
+    // What the slivingdoc notebook holds at its root: a README, and a layout of its own.
+    this.notebookHas = { readme: false, layout: false };
+    this.learning = false;
+    // The meetings of the space a swap left, which can be brought along: { space, layout, notes }.
+    this.left = null;
+    this.bringing = false;
     this.connecting = !this.store.get(STORED_LOCAL);
     this.config = { ...DEFAULTS, ...config, space: this.store.get(STORED_SPACE) ?? config?.space ?? DEFAULTS.space };
     this.meetings = [];
@@ -807,7 +880,7 @@ export class Minutes {
     };
     $("#signin").onclick = () => this.signin(window.open("about:blank", "_blank"));
     $("#signout").onclick = () => this.blocked() || this.signout();
-    $("#swap-space").onclick = () => this.working() || this.swapSpace();
+    for (const button of document.querySelectorAll(".swap-space")) button.onclick = () => this.working() || this.blocked() || this.swapSpace();
     $("#not-now").onclick = () => {
       this.keepLocal();
       this.render();
@@ -891,8 +964,17 @@ export class Minutes {
     $("#again-note").onkeydown = (event) => event.key === "Escape" && keep();
     // The people row pre-ticks who was in the last meeting of the name typed (People.title).
     $("#title").addEventListener("input", () => this.people?.title($("#title").value));
+    $("#learn-layout").onclick = () => this.working() || this.learnLayout();
+    $("#skip-layout").onclick = () => this.skipLayout();
+    $("#bring").onclick = () => this.working() || this.bring();
+    $("#bring-no").onclick = () => {
+      this.left = null;
+      this.render();
+    };
     $("#space-form").onsubmit = (event) => {
       event.preventDefault();
+      // A swap leaves the open meeting, so its corrections are saved or dropped first.
+      if (this.currentSpace && (this.working() || this.blocked())) return;
       if ($("#space").value) this.chooseSpace($("#space").value);
     };
     $("#history").onclick = () => this.history();
@@ -930,7 +1012,7 @@ export class Minutes {
       const link = event.target.closest?.("a[data-note]");
       if (!link) return;
       event.preventDefault();
-      const path = link.dataset.note.replace("meetings/transcripts/", "meetings/summaries/");
+      const path = noteFor(link.dataset.note, this.layout);
       this.visit(this.meetings.find((m) => m.path === path) ?? { path, ...describeFile(path) });
     });
   }
@@ -944,7 +1026,7 @@ export class Minutes {
   // Whether a reload now would stop something under way: a recording or transcription, the
   // naming of the speakers, a save, or Penelope or the agent writing.
   working() {
-    return running(this.jobs) || this.choosing || this.saving || this.penelopeBusy || this.asking !== null || this.deleting !== null || this.removing;
+    return running(this.jobs) || this.choosing || this.saving || this.learning || this.bringing || this.penelopeBusy || this.asking !== null || this.deleting !== null || this.removing;
   }
 
   // True when corrections wait to be saved or dropped: the post-it says so, with a wiggle.
@@ -1181,9 +1263,20 @@ export class Minutes {
 
   // `followUp` when the login's only space is chosen without asking: the caller refreshes.
   async chooseSpace(name, followUp = false) {
+    const from = this.currentSpace;
     const line = `${SLIVINGDOC} space ${quote(name)} </dev/null >&2 && { echo credentials; cat ${CREDENTIALS}; } > /run/page/out`;
     const { status, body } = await this.run(`Use space ${name}`, line, { topic: "credentials", followUp });
     if (status !== 0 || !body) return this.status(`slivingdoc could not make ${name} the default space (exit ${status}).`);
+    if (from && from !== name) {
+      this.left = this.meetings.length > 0 ? { space: from, layout: this.layout, notes: this.meetings.map((m) => m.path) } : null;
+      const moved = await this.run(`Open the notebook of ${name}`, swapNotebook(this.config.notebook, from, name), { followUp: true });
+      if (moved.status !== 0) this.status(`The notebook of ${from} is still on this machine, so ${name} cannot be pulled (exit ${moved.status}).`);
+      this.meetings = [];
+      this.current = null;
+      this.historyItems = null;
+      this.setLayout(DEFAULT_LAYOUT);
+      this.notebookHas = { readme: false, layout: false };
+    }
     this.store.set(STORED_LOGIN, compact(body));
     this.store.set(STORED_SPACE, name);
     this.config.space = name;
@@ -1539,6 +1632,9 @@ export class Minutes {
       this.meetings = [];
       this.current = null;
       this.historyItems = null;
+      this.setLayout(DEFAULT_LAYOUT);
+      this.notebookHas = { readme: false, layout: false };
+      this.left = null;
       this.signing = null;
     }
     this.signingOut = false;
@@ -1656,18 +1752,148 @@ export class Minutes {
   async refresh(followUp = false, log = null) {
     // Until the login has a space, there is nothing to pull from.
     const pull = this.connected && this.spaceReady ? `${SLIVINGDOC} pull >&2 || echo pull-failed > /run/page/out; ` : "";
-    const line = `${this.cd()} && ${pull}{ echo meetings; ` +
-      "for f in $(find meetings/summaries -name '*.md' 2>/dev/null); do echo \"@@ $f\"; " +
-      "sed -n '1{/^---$/!q};2,/^---$/p' \"$f\" | head -20; done; } > /run/page/out";
+    // A slivingdoc notebook may state its own layout: it is read after the pull, before the list.
+    const stated = this.connected
+      ? `{ echo layout; [ -f README.md ] && echo readme || echo bare; cat ${LAYOUT_FILE} 2>/dev/null; } > /run/page/out; ` : "";
+    const list = () => `{ echo meetings; ${listLine(this.layout)}; } > /run/page/out`;
+    const line = `${this.cd()} && ${pull}${stated}${list()}`;
     let pullFailed = false;
+    let layoutText = null;
     const failed = () => (pullFailed = true);
-    const { status, body, action } = await this.run("Refresh", line, { topic: "meetings", followUp, log, started: () => this.streams.set("pull-failed", failed) });
+    const layout = (text) => (layoutText = text);
+    const started = () => {
+      this.streams.set("pull-failed", failed);
+      this.streams.set("layout", layout);
+    };
+    let { status, body, action } = await this.run("Refresh", line, { topic: "meetings", followUp, log, started });
     if (this.streams.get("pull-failed") === failed) this.streams.delete("pull-failed");
+    if (this.streams.get("layout") === layout) this.streams.delete("layout");
+    // The list was made by the layout in use: a notebook that states another is listed again by it.
+    if (layoutText !== null) {
+      const at = layoutText.indexOf("\n");
+      this.notebookHas = { readme: layoutText.slice(0, at) === "readme", layout: layoutText.slice(at + 1).trim() !== "" };
+      layoutText = layoutText.slice(at + 1);
+    }
+    if (status === 0 && body !== null && layoutText !== null && this.takeLayout(layoutText, log)) {
+      ({ status, body } = await this.run("List the meetings", `${this.cd()} && ${list()}`, { topic: "meetings", followUp: true, log }));
+    }
     if (status !== 0 || body === null) return this.status(`Listing the notebook failed (exit ${status}).`);
     if (!pullFailed) this.dismiss("slivingdoc could not pull the notebook");
     if (pullFailed) this.fail("slivingdoc could not pull the notebook", "This list is what is on this machine.", log, this.runlog.cause(action), "warn");
-    this.meetings = parseList(body);
+    this.meetings = parseList(body, this.layout);
     this.render();
+  }
+
+  // Takes the layout the notebook states in LAYOUT_FILE (`text`; empty or null when it has none,
+  // which is Penelope's own), and says whether the layout in use changed. A file that states none
+  // the app can use is said, and Penelope's own stands in.
+  takeLayout(text, log = null) {
+    const title = `${LAYOUT_FILE} states no layout Penelope can use`;
+    let next = DEFAULT_LAYOUT;
+    if (text?.trim()) {
+      const { layout, error } = parseLayout(text);
+      if (layout) this.dismiss(title);
+      else this.fail(title, `${error}. Meetings are listed and filed by Penelope's own layout.`, log, null, "warn");
+      next = layout ?? DEFAULT_LAYOUT;
+    } else {
+      this.dismiss(title);
+    }
+    return this.setLayout(next);
+  }
+
+  // Puts `layout` in use, for the app's paths and the links in what the agent writes.
+  setLayout(layout) {
+    if (sameLayout(layout, this.layout)) return false;
+    this.layout = layout;
+    useLayout(layout);
+    return true;
+  }
+
+  // A slivingdoc notebook with a README and no layout of its own: Penelope offers to read how it
+  // keeps its notes, unless the user said not now for this space.
+  get layoutOffered() {
+    const { readme, layout } = this.notebookHas;
+    return this.connected && this.spaceReady && readme && !layout && !this.unlearned().includes(this.currentSpace ?? "");
+  }
+
+  unlearned() {
+    try {
+      const kept = JSON.parse(this.store.get(STORED_UNLEARNED) ?? "[]");
+      return Array.isArray(kept) ? kept : [];
+    } catch {
+      return [];
+    }
+  }
+
+  skipLayout() {
+    this.store.set(STORED_UNLEARNED, JSON.stringify([...new Set([...this.unlearned(), this.currentSpace ?? ""])]));
+    this.render();
+  }
+
+  // The agent reads the notebook's README and index files and answers with a layout (surveyQuery);
+  // the app checks it, writes it to LAYOUT_FILE and commits it, and the meetings are listed by it.
+  async learnLayout() {
+    if (this.blocker()) return this.refuse();
+    const profile = await this.trusts();
+    if (!profile) return;
+    this.learning = true;
+    this.status("Reading how this notebook keeps its notes…");
+    this.render();
+    try {
+      const { status, reply } = await this.runAgent("Learn the notebook", this.agentLine(surveyQuery(), null, profile));
+      if (status !== 0) return this.status("Penelope could not read the notebook's conventions.");
+      const { layout, error } = replyLayout(reply);
+      if (!layout) {
+        this.fail("The notebook's layout could not be learned", `The agent's answer was not a layout: ${error}.`);
+        return this.status("Penelope could not read the notebook's conventions.");
+      }
+      const ran = {};
+      if (!(await this.writeFiles([[LAYOUT_FILE, layoutFile(layout)]], true, "Write the notebook's layout", null, ran))) {
+        this.fail("The notebook's layout could not be written", `${LAYOUT_FILE} could not be written in the notebook.`, null, this.runlog.cause(ran.action));
+        return this.status("");
+      }
+      if (!(await this.commit(`Penelope: how this notebook keeps its meetings (${LAYOUT_FILE})`, null, ran))) {
+        this.fail("slivingdoc could not save the notebook's layout", `${LAYOUT_FILE} is only on this machine.`, null, this.runlog.cause(ran.action));
+      }
+      await this.refresh(true);
+      this.status(`Meetings are kept under ${layout.notes}/${layout.transcript ? "" : ", without transcripts"}. ${LAYOUT_FILE} in the notebook says so, and can be edited.`);
+    } finally {
+      this.learning = false;
+      this.render();
+    }
+  }
+
+  // Copies the meetings a swap left in the parked notebook into this one, by this notebook's
+  // layout (bringPlan), and commits them. What is here already stays as it is.
+  async bring() {
+    const left = this.left;
+    if (!left) return;
+    this.bringing = true;
+    this.render();
+    try {
+      const pairs = bringPlan(left.notes, left.layout, this.layout);
+      if (pairs.length === 0) {
+        this.left = null;
+        return this.status(`No meeting of ${left.space} could be brought.`);
+      }
+      const line = `${this.cd()} && { echo brought; ${bringLine(parkedNotebook(this.config.notebook, left.space), pairs)}; :; } > /run/page/out`;
+      const { status, body, action } = await this.run("Bring the meetings", line, { topic: "brought" });
+      if (status !== 0 || body === null) return this.fail("The meetings could not be brought", "They are still in the space they were in.", null, this.runlog.cause(action));
+      const made = body.split("\n").filter((path) => path && isNote(path, this.layout)).length;
+      const ran = {};
+      if (made > 0 && !(await this.commit(`Minutes: ${made} ${made === 1 ? "meeting" : "meetings"} brought from ${left.space}`, null, ran))) {
+        this.fail("slivingdoc could not save the meetings brought", "They are only on this machine.", null, this.runlog.cause(ran.action));
+      }
+      this.left = null;
+      await this.refresh(true);
+      const stayed = left.notes.length - made;
+      this.status(`${made} ${made === 1 ? "meeting" : "meetings"} brought from ${left.space}.` +
+        (stayed > 0 ? ` ${stayed} ${stayed === 1 ? "was" : "were"} here already.` : "") +
+        (left.layout.transcript && !this.layout.transcript ? " This notebook keeps no transcripts, so theirs stayed behind." : ""));
+    } finally {
+      this.bringing = false;
+      this.render();
+    }
   }
 
   // The meeting's summary and transcript files as the notebook on the machine has them.
@@ -1678,7 +1904,7 @@ export class Minutes {
   // readMeeting's files, or null, and the action that read them.
   async readFiles(path, label, followUp, log = null) {
     const line = `${this.cd()} && { echo meeting; cat ${quote(path)}; printf '\\0'; ` +
-      `cat ${quote(transcriptOf(path))} 2>/dev/null; } > /run/page/out`;
+      `${transcriptOf(path, this.layout) ? `cat ${quote(transcriptOf(path, this.layout))} 2>/dev/null; ` : ""}} > /run/page/out`;
     const { status, body, action } = await this.run(label, line, { topic: "meeting", followUp, log });
     if (status !== 0 || body === null) return { files: null, action };
     const [summary, transcript = ""] = body.split("\0");
@@ -1753,7 +1979,7 @@ export class Minutes {
   async retry() {
     const r = this.recording;
     if (!r?.done || !r.audioPath) return;
-    const text = r.again ? againText(r.audioPath, r.again) : `The recording of this meeting is already made and is the file ${r.audioPath}. Do not record again and do not ` +
+    const text = r.again ? againText(r.audioPath, r.again, this.layout) : `The recording of this meeting is already made and is the file ${r.audioPath}. Do not record again and do not ` +
       "ask for one: transcribe that file with audio_transcribe and file the notes.";
     this.dismissAll();
     const profile = await this.replyProfile(r);
@@ -1766,7 +1992,7 @@ export class Minutes {
     job.stages = new Set(["recording", "recorded"]);
     this.recording = job;
     this.show("meeting");
-    const line = this.agentLine(withPeople(this.config.query(r.title, text, this.connected), voices), null, profile, voices);
+    const line = this.agentLine(withPeople(this.config.query(r.title, text, this.connected, "", this.layout), voices), null, profile, voices);
     const { status, reply, problem } = await this.runAgent("Try again", line, { job });
     await this.finish(job, status, reply, problem);
   }
@@ -1797,7 +2023,7 @@ export class Minutes {
       return this.finish(job, 1, "", { title: "The recording could not be put back on the machine" });
     }
     job.audioPath = audio;
-    const line = this.agentLine(withPeople(this.config.query(c.title, againText(audio, c.path), this.connected), voices), null, profile, voices);
+    const line = this.agentLine(withPeople(this.config.query(c.title, againText(audio, c.path, this.layout), this.connected, "", this.layout), voices), null, profile, voices);
     const { status, reply, problem } = await this.runAgent("Transcribe again", line, { job });
     await this.finish(job, status, reply, problem);
   }
@@ -1822,7 +2048,7 @@ export class Minutes {
   async eraseMeeting(m) {
     const c = this.current?.path === m.path ? this.current : null;
     if (c) this.proof.close(false);
-    const notes = [m.path, transcriptOf(m.path)];
+    const notes = [m.path, transcriptOf(m.path, this.layout)].filter(Boolean);
     // What a failed commit puts back.
     const raw = !this.connected ? null : c?.raw ?? (await this.readMeeting(m.path, "Read the meeting", true));
     if (this.connected && !raw) {
@@ -2130,7 +2356,7 @@ export class Minutes {
     this.recording = job;
     this.show("meeting", true);
     await this.showRecording(null);
-    const line = this.agentLine(withPeople(this.config.query(title, details, this.connected, inputs), voices), null, profile, voices);
+    const line = this.agentLine(withPeople(this.config.query(title, details, this.connected, inputs, this.layout), voices), null, profile, voices);
     const { status, reply, problem } = await this.runAgent("Record", line, {
       job, hint: "Stop and summarize creates the run's stop file, which ends the agent's recording.",
     });
@@ -2160,7 +2386,7 @@ export class Minutes {
     this.recording = job;
     this.show("meeting");
     const line = chat ? this.agentLine(text, chat, profile, voices)
-      : this.agentLine(withPeople(this.config.query(title, text, this.connected), voices), null, profile, voices);
+      : this.agentLine(withPeople(this.config.query(title, text, this.connected, "", this.layout), voices), null, profile, voices);
     const { status, reply, problem } = await this.runAgent("Answer", line, { job });
     await this.finish(job, status, reply, problem);
   }
@@ -2421,7 +2647,7 @@ export class Minutes {
     }));
     const open = {
       name: "open_meeting",
-      what: "open a filed meeting; give its path, as in meetings/summaries/….md",
+      what: `open a filed meeting; give its path, as in ${notePattern(this.layout)}`,
       run: ({ meeting }) => {
         const m = this.meetings.find((x) => x.path === meeting);
         if (m) this.visit(m);
@@ -2556,7 +2782,7 @@ export class Minutes {
   // The transcript of the meeting job `r` filed, its lines audio_transcribe's own below the agent's front matter.
   async writeTranscript(r) {
     // E7: the paths the run named, in order: linked, written, transcribed again, the job's own.
-    const paths = [...new Set([...summariesIn(r.reply), ...[...r.wrote].map(summaryOf), r.again, r.path].filter(Boolean))];
+    const paths = [...new Set([...summariesIn(r.reply, this.layout), ...[...r.wrote].map((p) => noteOf(p, this.layout)), r.again, r.path].filter(Boolean))];
     if (paths.length === 0) return;
     let path;
     let files = null;
@@ -2574,11 +2800,16 @@ export class Minutes {
       if (status !== 0 || body === null) return this.fail("The transcript could not be filed", "The transcription could not be read back.", r.log, this.runlog.cause(read));
       output = body;
     }
+    // A notebook that keeps no transcripts: the app still knows what was heard, for the speakers.
+    if (!transcriptOf(path, this.layout)) {
+      r.transcription = heardOf(output);
+      return;
+    }
     const has = frontLines(files.transcript) ? files.transcript : files.summary;
     const front = has.split("\n").slice(0, frontLines(has)).join("\n");
     const text = `${front ? `${front}\n\n` : ""}${transcriptLines(output)}`;
     const wrote = {};
-    if (!(await this.writeFiles([[transcriptOf(path), text]], true, "File the transcript", r.log, wrote))) {
+    if (!(await this.writeFiles([[transcriptOf(path, this.layout), text]], true, "File the transcript", r.log, wrote))) {
       return this.fail("The transcript could not be filed", "It could not be written in the notebook.", r.log, this.runlog.cause(wrote.action));
     }
     r.transcription = heardOf(output);
@@ -2586,8 +2817,8 @@ export class Minutes {
 
   // The meeting job `r` filed: linked in its reply, else written by its programs, else the one it was about.
   filedBy(r) {
-    const linked = summariesIn(r.reply);
-    const wrote = new Set([...r.wrote].map(summaryOf).filter(Boolean));
+    const linked = summariesIn(r.reply, this.layout);
+    const wrote = new Set([...r.wrote].map((p) => noteOf(p, this.layout)).filter(Boolean));
     return this.meetings.find((m) => linked.includes(m.path)) ??
       this.meetings.find((m) => wrote.has(m.path)) ??
       this.meetings.find((m) => m.path === r.path) ?? null;
@@ -2614,7 +2845,7 @@ export class Minutes {
   async keepMeeting(path, log = null) {
     if (!this.notebook) return;
     const { files } = await this.readFiles(path, "Read the meeting", true, log);
-    await this.keepFiles(files ? [[path, files.summary], [transcriptOf(path), files.transcript]] : null, log);
+    await this.keepFiles(files ? [[path, files.summary], [transcriptOf(path, this.layout), files.transcript]].filter(([kept]) => kept) : null, log);
   }
 
   // Keeps `files` ([path, text]) in this browser; a browser that keeps no site data gets a warning.
@@ -2655,7 +2886,7 @@ export class Minutes {
     this.dropping = false;
     this.offer = null;
     this.render();
-    const paths = { summary: c.path, transcript: transcriptOf(c.path) };
+    const paths = { summary: c.path, transcript: transcriptOf(c.path, this.layout) };
     const files = Object.keys(paths).filter((file) => fixes.size(file) > 0);
     const notSaved = (said) => {
       this.saveFailed = true;
@@ -3133,7 +3364,7 @@ export class Minutes {
     const active = activeProvider(this.env);
     $("#key-chip").textContent = active ? `${active.name}: ${mask(`KEY=${this.env.get(active.env)}`).slice(4)}` : "AI provider: not connected";
     $("#change-key").hidden = !active;
-    $("#notebook-chip").textContent = this.login ? `slivingdoc: ${this.login}` : this.connected ? "slivingdoc: connected" : "slivingdoc: local notebook";
+    $("#notebook-chip").textContent = notebookChip(this.login, this.connected, this.currentSpace);
     $("#provider-card").hidden = Boolean(active);
     const signing = this.providerSigning;
     $("#provider-wait").hidden = !signing;
@@ -3198,12 +3429,23 @@ export class Minutes {
       $("#space").replaceChildren(...(this.spaces ?? []).map((name) => new Option(name, name)));
       if (this.currentSpace) $("#space").value = this.currentSpace;
     }
+    $("#layout-card").hidden = !(this.layoutOffered || this.learning);
+    $("#learn-layout").disabled = this.learning;
+    $("#learn-layout").textContent = this.learning ? "Reading the notebook…" : "Learn this notebook";
+    $("#skip-layout").hidden = this.learning;
+    $("#bring-card").hidden = !this.left;
+    if (this.left) $("#bring-said").textContent = bringSaid(this.left.notes.length, this.left.space, this.currentSpace ?? "this space");
+    $("#bring").disabled = this.bringing;
+    $("#bring").textContent = this.bringing ? "Bringing them…" : this.left?.notes.length === 1 ? "Bring it here" : "Bring them here";
     $("#space-said").textContent = this.currentSpace
       ? `Meetings go to ${this.currentSpace}. Pick another space to put them there instead.`
       : "Your login reaches more than one space and has no default yet. Penelope keeps the meetings in the " +
         "one you pick, and this browser remembers it.";
-    $("#swap-space").hidden = !(this.connected && (this.spaces?.length ?? 0) > 1 && !this.spaceMissing);
-    $("#swap-space").textContent = this.pickingSpace ? "Keep the current space" : "Change space";
+    // Beside the header's slivingdoc chip, and in the sidebar where a narrow screen has no chips.
+    for (const button of document.querySelectorAll(".swap-space")) {
+      button.hidden = !(this.connected && (this.spaces?.length ?? 0) > 1 && !this.spaceMissing);
+      button.textContent = this.pickingSpace ? "Keep the current space" : "Change space";
+    }
     const page = profilePage(this.config.profile);
     $("#trust-note").hidden = !this.needsTrust;
     $("#trust-profile").textContent = this.config.profile;
@@ -3211,7 +3453,7 @@ export class Minutes {
     if (page) $("#trust-link").href = page;
     $("#record-form > .primary").textContent = this.loadingRecorder ? "Getting ready to record…"
       : this.needsTrust ? "Trust the agent and start recording" : "Start recording";
-    $("#notebook-status").textContent = this.connected ? "Notebook: slivingdoc" : "Notebook: in this browser";
+    $("#notebook-status").textContent = notebookStatus(this.connected, this.currentSpace);
     for (const view of this.root.querySelectorAll("[data-view]")) view.hidden = view.dataset.view !== (this.view ?? "record");
     this.page = pageOf(this.view, this.current, this.recording);
     this.renderList();

@@ -168,6 +168,7 @@ The app (`web/www`, plain JavaScript modules, no build step):
 | `index.html`, `main.js` | The page: starts the worker, wires the app, the peek and the terminal |
 | `worker.js`, `loadplan.js`, `loadbar.js` | The worker that runs the machine, the order programs load in, and the pad's load bar |
 | `minutes.js` | The app's core: recording, the agent's runs, filing, saving, sign-ins, Penelope's input |
+| `layout.js` | The mapping between a meeting as the app holds it and the notebook's files: where its note and transcript are, which meeting a file belongs to, the list command. The app names no folder of the notebook itself; `DEFAULT_LAYOUT` is `meetings/summaries` and `meetings/transcripts` |
 | `agent.js`, `records.js` | clai's `-json` records: the reply and failures for the app, and their drawing on the terminal |
 | `jobs.js`, `popout.js` | Runs in the background and their time left; the pop-out window, tab title and notifications |
 | `audio.js` | Captures the microphone and a shared screen's or tab's audio for `/run/audio` |

@@ -144,6 +144,10 @@ body, .top { background: var(--pad-paper); }
 #notebook-card #signin:active { transform: translateY(2px); box-shadow: 0 2px 0 #8e2a1f; }
 #notebook-card .inline { height: auto; padding: 0; font: 20px var(--hand); color: #5a4630; }
 #notebook-card input { background: rgba(255, 255, 255, .55); }
+/* Change space: beside the header's slivingdoc chip, or in the drawer where the chips are gone. */
+.chips .swap-space, .notebook .swap-space { height: auto; padding: 4px 10px; border: 1.5px dashed var(--pad-accent); border-radius: 3px; font: 700 19px var(--hand); color: var(--pad-accent); text-decoration: none; cursor: var(--pen-tap); }
+.chips .swap-space:hover, .notebook .swap-space:hover { background: rgba(192, 57, 43, .08); }
+.notebook .swap-space { display: none; margin: 6px 0; }
 .notebook #connect { margin-top: 8px; padding: 6px 12px; border: 1.5px dashed var(--pad-accent); border-radius: 3px; font: 700 19px var(--hand); color: var(--pad-accent); text-decoration: none; }
 /* The project's source, a quiet line at the foot of the sidebar. */
 /* Penelope as an app beside the native ones (install.js): the browser's own install prompt. */
@@ -708,7 +712,8 @@ body.penelope-open .fixes { margin-right: 400px; }
   .brand { flex: 1; min-width: 0; gap: 8px; }
   .brand-icon { width: 32px; height: 32px; }
   .brand strong { font-size: 30px; }
-  .chips .chip, #change-key { display: none; }
+  .chips .chip, #change-key, .chips .swap-space { display: none; }
+  .notebook .swap-space { display: inline-block; }
   .peek { width: 44px; height: 40px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
   .peek svg { width: 18px; height: 18px; }
 

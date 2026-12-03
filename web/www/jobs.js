@@ -1,5 +1,7 @@
 // The agent's runs, under way in the background, and an estimate of what is left of each.
 
+import { noteOf } from "./layout.js";
+
 // Seconds, unless named otherwise. `encodePerMinute` is the page's ffmpeg making clai's request
 // codec of a recording (OpenRouter past 13 minutes): 1, 5 and 15 minutes took 0.8, 4.7 and 14.5 s
 // in headless Chromium on 2026-11-16.
@@ -338,7 +340,4 @@ export function learnPace(pace, job) {
 }
 
 // The meeting a notebook path written by a job belongs to, as its summary's path, or null.
-export function summaryOf(path) {
-  const m = /(?:^|\/)meetings\/(summaries|transcripts)\/([^/]+\.md)$/.exec(path ?? "");
-  return m ? `meetings/summaries/${m[2]}` : null;
-}
+export const summaryOf = (path) => noteOf(path);

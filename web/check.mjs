@@ -2240,6 +2240,65 @@ async function checkDelete(page) {
   if (!done || tidied.listed !== 0 || tidied.kept !== 0 || tidied.recordings !== 0 || !tidied.said.includes("“Tidy one” and “Tidy two”")) fail(`Delete all 2 left something: ${JSON.stringify(tidied)}`);
 }
 
+// A notebook that states its own layout (layout.js): the app lists the notes under its folder at any
+// depth, titles one by its heading, leaves out a skipped name and a transcript kept among the notes,
+// and reads a meeting with or without a transcript. A swap of spaces parks the notebook's folder.
+async function checkLayout(page) {
+  const got = await page.evaluate(async () => {
+    const m = window.minutes;
+    const { swapNotebook } = await import("/minutes.js");
+    const sh = (line, topic) => m.run("Check the layout", line, { topic, followUp: true });
+    const before = m.layout;
+    const listed = m.meetings.map((x) => x.path).sort();
+    const files = "mkdir -p work/acme/raw && " +
+      "printf '# Acme sync\\n\\nDecided.\\n' > work/acme/2026-11-16T10-00-00Z_sync.md && " +
+      "printf -- '---\\ntitle: Raw\\n---\\nA: hello\\n' > work/acme/raw/2026-11-16T10-00-00Z_sync.md && " +
+      "printf -- '---\\ntitle: Planning\\ndate: 2026-11-17T09:00:00Z\\n---\\nPlan.\\n' > work/2026-11-17T09-00Z_plan.md && " +
+      "printf '# Index\\n' > work/index.md";
+    const made = await sh(`${m.cd()} && ${files}`);
+    m.setLayout({ notes: "work/acme", skip: ["index.md"], transcript: "work/acme/raw/{path}.md", filing: "" });
+    await m.refresh(true);
+    const nested = m.meetings.map((x) => [x.path, x.title, x.date?.toISOString() ?? null]);
+    const withTranscript = await m.readMeeting("work/acme/2026-11-16T10-00-00Z_sync.md", "Read the meeting", true);
+    m.setLayout({ notes: "work", skip: ["index.md", "2026-11-16T10-00-00Z_sync.md"], transcript: null, filing: "" });
+    await m.refresh(true);
+    const flat = m.meetings.map((x) => [x.path, x.title]);
+    const without = await m.readMeeting("work/2026-11-17T09-00Z_plan.md", "Read the meeting", true);
+    await sh(`${m.cd()} && rm -rf work`);
+    m.setLayout(before);
+    await m.refresh(true);
+    const after = m.meetings.map((x) => x.path).sort();
+    const swap = await sh("rm -rf /tmp/swap && mkdir -p /tmp/swap/notebook && echo a > /tmp/swap/notebook/a.md && " +
+      `${swapNotebook("/tmp/swap/notebook", "one", "two")} && mkdir -p /tmp/swap/notebook && echo b > /tmp/swap/notebook/b.md && ` +
+      `${swapNotebook("/tmp/swap/notebook", "two", "one")} && { echo swap; cd /tmp/swap && find . -type f | sort; } > /run/page/out`, "swap");
+    // Bringing meetings from a parked notebook: copied by the layout here, what is here already left alone.
+    const { bringLine } = await import("/minutes.js");
+    const { DEFAULT_LAYOUT, bringPlan } = await import("/layout.js");
+    const to = { notes: "kept", skip: [], transcript: "kept/raw/{path}.md", filing: "" };
+    const pairs = bringPlan(["meetings/summaries/a.md", "meetings/summaries/b.md"], DEFAULT_LAYOUT, to);
+    const brought = await sh("rm -rf /tmp/bring && mkdir -p /tmp/bring/old/meetings/summaries /tmp/bring/old/meetings/transcripts /tmp/bring/new/kept && " +
+      "cd /tmp/bring/new && echo a > ../old/meetings/summaries/a.md && echo ta > ../old/meetings/transcripts/a.md && " +
+      "echo b > ../old/meetings/summaries/b.md && echo mine > kept/b.md && " +
+      `{ echo brought; ${bringLine("/tmp/bring/old", pairs)}; :; echo --; cat kept/a.md kept/raw/a.md kept/b.md; ls kept/raw; } > /run/page/out`, "brought");
+    return { made: made.status, nested, withTranscript, flat, without, same: JSON.stringify(listed) === JSON.stringify(after), swap: swap.body, brought: brought.body };
+  });
+  console.log(`Minutes, a notebook's own layout: ${JSON.stringify(got)}`);
+  const want = {
+    nested: [["work/acme/2026-11-16T10-00-00Z_sync.md", "Acme sync", "2026-11-16T10:00:00.000Z"]],
+    flat: [["work/2026-11-17T09-00Z_plan.md", "Planning"]],
+    swap: "./notebook-spaces/two/b.md\n./notebook/a.md\n",
+  };
+  const ok = got.made === 0 && JSON.stringify(got.nested) === JSON.stringify(want.nested) &&
+    got.withTranscript?.summary.includes("Decided.") && got.withTranscript?.transcript.includes("A: hello") &&
+    JSON.stringify(got.flat) === JSON.stringify(want.flat) &&
+    got.without?.summary.includes("Plan.") && got.without?.transcript === "" && got.same && got.swap === want.swap &&
+    got.brought === "kept/a.md\nkept/raw/a.md\n--\na\nta\nmine\na.md\n";
+  if (!ok) {
+    console.error("\nFAIL: Minutes did not list or read a notebook by its own layout, or park its folder on a swap");
+    process.exitCode = 1;
+  }
+}
+
 // Without slivingdoc the notes are kept in this browser (notebookkeeper.js): a new tab, whose
 // machine starts empty, lists the meetings the first tab filed, with their files back on its machine.
 async function checkNotesOutliveReload(context, page, url) {
@@ -4055,6 +4114,7 @@ try {
     await checkKnownPeople(page);
     await checkRename(page);
     await checkDelete(page);
+    await checkLayout(page);
     await checkNotesOutliveReload(context, page, `http://localhost:${server.address().port}/`);
   }
   // Minutes' sign-out of a session that pasted a token: the app forgets the token, says the key

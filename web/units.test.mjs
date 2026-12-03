@@ -25,7 +25,7 @@ import {
 import { activityOf, correctionsOf, gaze, guideText, lunge, penelopeQuery, parseSay } from "./www/penelope.js";
 import {
   DEFAULTS, Minutes, SILENCE_SECONDS, inputsToRecord, accountOf, conversationOf, digestOf, pinProfile, trustedDigest, untrustedProfile, precheck, notebookFormat, describeFile, groupMeetings, isRemote, meetingMeta, parseApproval, parseList, parseNote,
-  parseSpaces, profilePage, signoutResult, spaceKnown, spaceOptionsChanged, splitMessage, summariesIn, unknownSpeakers,
+  notebookChip, notebookStatus, parseSpaces, profilePage, signoutResult, spaceKnown, spaceOptionsChanged, splitMessage, swapNotebook, bringLine, bringSaid, parkedNotebook, summariesIn, unknownSpeakers,
   withFlags, withoutHeading,
 } from "./www/minutes.js";
 import {
@@ -45,6 +45,7 @@ import { Downloads } from "./www/downloads.js";
 import { Installer } from "./www/install.js";
 import { CEILING_MIB, bounded, reserve } from "./www/reserve.js";
 import { NotebookKeeper, restoreBatches } from "./www/notebookkeeper.js";
+import { DEFAULT_LAYOUT, bringPlan, filedAs, isNote, layoutFile, listLine, noteFor, noteOf, parseLayout, replyLayout, sameLayout, surveyQuery, transcriptOf } from "./www/layout.js";
 import { pageOf, turnsBack, turnsPage } from "./www/pageturn.js";
 import { AGAIN_MS, IDLE_MS, Updates } from "./www/update.js";
 import { againPath, againText, againWarning, canDelete, canTranscribeAgain, deleteAsk, deleteSaid, deleteWarning, retitled } from "./www/minutes.js";
@@ -393,6 +394,118 @@ test("a login's spaces, and its default one", () => {
     JSON.stringify({ type: "warning", schema_version: 1, code: "LISTING_INCOMPLETE", message: "a backend could not be listed" }) +
     "\nnot json\n";
   assert.deepEqual(parseSpaces(none), { names: ["main", "notes"], current: null });
+});
+
+test("the header chip and the sidebar line name the space in use", () => {
+  assert.equal(notebookChip(null, false, null), "slivingdoc: local notebook");
+  assert.equal(notebookChip(null, true, null), "slivingdoc: connected");
+  assert.equal(notebookChip("ada@example.com", true, null), "slivingdoc: ada@example.com");
+  assert.equal(notebookChip("ada@example.com", true, "notes"), "slivingdoc: ada@example.com · space notes");
+  assert.equal(notebookStatus(false, null), "Notebook: in this browser");
+  assert.equal(notebookStatus(true, null), "Notebook: slivingdoc");
+  assert.equal(notebookStatus(true, "notes"), "Notebook: slivingdoc, space notes");
+});
+
+test("the default layout is where Penelope has always filed a meeting", () => {
+  const note = "meetings/summaries/2026-11-16T10-00Z_sync.md";
+  assert.equal(isNote(note), true);
+  assert.equal(isNote("meetings/transcripts/2026-11-16T10-00Z_sync.md"), false);
+  assert.equal(transcriptOf(note), "meetings/transcripts/2026-11-16T10-00Z_sync.md");
+  assert.equal(noteFor("meetings/transcripts/2026-11-16T10-00Z_sync.md"), note);
+  assert.equal(noteFor(note), note);
+  assert.equal(noteOf(`/home/user/notebook/${note}`), note);
+  assert.equal(noteOf("/tmp/recordings/r.wav"), null);
+  assert.deepEqual(filedAs(), { note: "meetings/summaries/<start>_<slug>.md", transcript: "meetings/transcripts/<start>_<slug>.md" });
+  assert.match(listLine(), /^for f in \$\(find 'meetings\/summaries' -name '\*\.md' 2>\/dev\/null\); do echo "@@ \$f"; /);
+});
+
+test("a layout of other folders moves every path the app names", () => {
+  const layout = { notes: "work/meetings", skip: ["index.md"], transcript: "work/meetings/raw/{path}.md", filing: "" };
+  const note = "work/meetings/2026-11-16T10-00Z_sync.md";
+  assert.equal(isNote(note, layout), true);
+  assert.equal(isNote("meetings/summaries/x.md", layout), false);
+  assert.equal(transcriptOf(note, layout), "work/meetings/raw/2026-11-16T10-00Z_sync.md");
+  assert.equal(noteFor("work/meetings/raw/2026-11-16T10-00Z_sync.md", layout), note);
+  assert.equal(noteOf("/home/user/notebook/work/meetings/raw/2026-11-16T10-00Z_sync.md", layout), note);
+  assert.equal(noteOf("meetings/summaries/x.md", layout), null);
+  assert.match(notebookFormat(true, layout), /work\/meetings\/<start>_<slug>\.md and work\/meetings\/raw\/<start>_<slug>\.md/);
+  assert.deepEqual(summariesIn(`[Summary](file:///home/user/notebook/meetings/x/${"y.md"}) [S](${"meetings/summaries/z.md"})`, layout), []);
+  assert.match(againText("/tmp/a.wav", note, layout), /filed as work\/meetings\/2026-11-16T10-00Z_sync\.md and work\/meetings\/raw\/2026-11-16T10-00Z_sync\.md/);
+  assert.match(listLine(layout), /find 'work\/meetings' -name/);
+  // A transcript kept under the notes' folder, and a skipped name, are no meeting.
+  assert.equal(isNote("work/meetings/raw/2026-11-16T10-00Z_sync.md", layout), false);
+  assert.equal(isNote("work/meetings/index.md", layout), false);
+  assert.equal(isNote("work/meetings/acme/2026-11-16T10-00Z_sync.md", layout), true);
+  assert.equal(transcriptOf("work/meetings/acme/2026-11-16T10-00Z_sync.md", layout), "work/meetings/raw/acme/2026-11-16T10-00Z_sync.md");
+});
+
+test("a notebook without transcripts files one note a meeting", () => {
+  const layout = { notes: "meetings", skip: ["index.md", "README.md"], transcript: null, filing: "One folder per team." };
+  const note = "meetings/acme/2026-11-16T10-00-00Z_sync.md";
+  assert.equal(transcriptOf(note, layout), null);
+  assert.equal(noteFor(note, layout), note);
+  assert.equal(noteOf(`file:///home/user/notebook/${note}`, layout), note);
+  assert.match(notebookFormat(true, layout), /as one file, meetings\/<start>_<slug>\.md, .*keeps no transcripts: file none/);
+  assert.match(notebookFormat(true, layout), /conventions of its own, and they come first where they differ from the above: One folder per team\.$/);
+  assert.doesNotMatch(notebookFormat(true, layout), /transcript file/);
+  assert.match(againText("/tmp/a.wav", note, layout), /filed as meetings\/acme\/2026-11-16T10-00-00Z_sync\.md: read .*file no transcript\./);
+  const listed = parseList(
+    `@@ ${note}\n@# # Acme sync\n@@ meetings/index.md\n@# # Meetings\n@@ meetings/2026-11-17T09-00Z_plan.md\ntitle: Planning\ndate: 2026-11-17T09:00:00Z\n---\n@# # Other\n`, layout);
+  assert.deepEqual(listed.map((m) => [m.path, m.title, m.date.toISOString()]), [
+    ["meetings/2026-11-17T09-00Z_plan.md", "Planning", "2026-11-17T09:00:00.000Z"],
+    [note, "Acme sync", "2026-11-16T10:00:00.000Z"],
+  ]);
+});
+
+test("a notebook states its layout in a json block of penelope.md", () => {
+  const file = (json) => `# Penelope\n\nHow meetings are kept here.\n\n\`\`\`json\n${json}\n\`\`\`\n`;
+  assert.deepEqual(parseLayout(file('{"notes": "meetings/", "skip": ["index.md"], "transcript": null, "filing": " By team. "}')),
+    { layout: { notes: "meetings", skip: ["index.md"], transcript: null, filing: "By team." } });
+  assert.deepEqual(parseLayout(file('{"notes": "meetings/summaries", "transcript": "meetings/transcripts/{path}.md"}')).layout,
+    { notes: "meetings/summaries", skip: [], transcript: "meetings/transcripts/{path}.md", filing: "" });
+  assert.equal(sameLayout(parseLayout(file('{"notes": "meetings/summaries", "transcript": "meetings/transcripts/{path}.md"}')).layout, DEFAULT_LAYOUT), true);
+  assert.match(parseLayout("# Penelope\n").error, /no ```json block/);
+  assert.match(parseLayout(file("{")).error, /does not parse/);
+  assert.match(parseLayout(file('{"notes": "../elsewhere"}')).error, /"notes"/);
+  assert.match(parseLayout(file('{"notes": "/abs"}')).error, /"notes"/);
+  assert.match(parseLayout(file('{"notes": "m", "transcript": "t/x.md"}')).error, /\{path\} once/);
+  assert.match(parseLayout(file('{"notes": "m", "skip": ["a/b.md"]}')).error, /"skip"/);
+});
+
+test("an agent's survey of a notebook becomes its penelope.md", () => {
+  const learned = { notes: "meetings", skip: ["index.md", "README.md"], transcript: null, filing: "One folder per team. Add a line to its index.md." };
+  const { layout } = replyLayout(`Here it is:\n\`\`\`json\n${JSON.stringify(learned, null, 2)}\n\`\`\`\n`);
+  assert.deepEqual(layout, learned);
+  assert.deepEqual(parseLayout(layoutFile(layout)), { layout: learned });
+  assert.match(replyLayout("I could not tell.").error, /no JSON object/);
+  assert.match(replyLayout('{"notes": 3}').error, /"notes"/);
+  // The fallback the survey names is Penelope's own layout.
+  assert.equal(sameLayout(replyLayout(surveyQuery().slice(surveyQuery().lastIndexOf('{"notes"'))).layout, DEFAULT_LAYOUT), true);
+});
+
+test("meetings are brought from one layout to another by their path under the notes' folder", () => {
+  const to = { notes: "work/meetings", skip: [], transcript: "work/meetings/transcripts/{path}.md", filing: "" };
+  assert.deepEqual(bringPlan(["meetings/summaries/2026-11-16T10-00Z_sync.md", "meetings/summaries/acme/x.md", "elsewhere/y.md"], DEFAULT_LAYOUT, to), [
+    ["meetings/summaries/2026-11-16T10-00Z_sync.md", "work/meetings/2026-11-16T10-00Z_sync.md"],
+    ["meetings/transcripts/2026-11-16T10-00Z_sync.md", "work/meetings/transcripts/2026-11-16T10-00Z_sync.md"],
+    ["meetings/summaries/acme/x.md", "work/meetings/acme/x.md"],
+    ["meetings/transcripts/acme/x.md", "work/meetings/transcripts/acme/x.md"],
+  ]);
+  // A notebook that keeps no transcripts takes the notes only.
+  assert.deepEqual(bringPlan(["meetings/summaries/a.md"], DEFAULT_LAYOUT, { ...to, transcript: null }), [["meetings/summaries/a.md", "work/meetings/a.md"]]);
+});
+
+test("bringing copies from the parked notebook and leaves what is here alone", () => {
+  assert.equal(bringLine(parkedNotebook("~/notebook", "notes"), [["meetings/summaries/a.md", "work/a.md"]]),
+    "[ -e 'work/a.md' ] || { mkdir -p 'work' && cp ~/notebook-spaces/'notes'/'meetings/summaries/a.md' 'work/a.md' 2>/dev/null && echo 'work/a.md'; }");
+  assert.equal(bringSaid(1, "notes", "team"), "The meeting of notes is still on this machine. Penelope can copy it into team; it stays in notes too.");
+  assert.equal(bringSaid(3, "notes", "team"), "The 3 meetings of notes are still on this machine. Penelope can copy them into team; they stay in notes too.");
+});
+
+test("a swap parks the old space's folder and brings back the one parked for the new space", () => {
+  assert.equal(swapNotebook("~/notebook", "notes", "team"),
+    "mkdir -p ~/notebook-spaces && { [ ! -d ~/notebook ] || mv ~/notebook ~/notebook-spaces/'notes'; } && " +
+    "{ [ ! -d ~/notebook-spaces/'team' ] || mv ~/notebook-spaces/'team' ~/notebook; }");
 });
 
 test("a token names its own space; a login waits until it has one", () => {

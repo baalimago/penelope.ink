@@ -103,6 +103,9 @@
           >wasmer.sh · WASIX v2 kernel: booting</span
         >
         <span class="chip" id="notebook-chip">slivingdoc: not connected</span>
+        <button id="swap-space" class="inline swap-space" hidden>
+          Change space
+        </button>
         <span class="chip" id="key-chip">AI provider: not connected</span>
         <button id="change-key" class="inline" hidden>Disconnect</button>
         <button
@@ -275,8 +278,10 @@
           <div class="notebook">
             <div id="notebook-status">Notebook: on this machine</div>
             <code id="notebook-path">~/notebook/meetings/</code>
+            <button id="swap-space-drawer" class="inline swap-space" hidden>
+              Change space
+            </button>
             <button id="connect" class="inline">Connect slivingdoc</button>
-            <button id="swap-space" class="inline" hidden>Change space</button>
             <button id="signout" class="inline" hidden>Sign out</button>
             <p id="signout-note" class="quiet" hidden>
               <span id="signout-said"></span>
@@ -376,6 +381,33 @@
                 <button class="primary">Use this space</button>
               </div>
             </form>
+            <section id="layout-card" class="card" hidden>
+              <p class="quiet">
+                <strong>This notebook has a README.</strong> Penelope can read
+                how it keeps its notes and file meetings the same way. What she
+                learns goes in <code>penelope.md</code> in the notebook, which
+                you can edit.
+              </p>
+              <div class="row">
+                <button id="learn-layout" class="primary" type="button">
+                  Learn this notebook
+                </button>
+                <button id="skip-layout" class="inline" type="button">
+                  Not now
+                </button>
+              </div>
+            </section>
+            <section id="bring-card" class="card" hidden>
+              <p id="bring-said" class="quiet"></p>
+              <div class="row">
+                <button id="bring" class="primary" type="button">
+                  Bring them here
+                </button>
+                <button id="bring-no" class="inline" type="button">
+                  Leave them there
+                </button>
+              </div>
+            </section>
             <section id="notebook-card" class="card" hidden>
               <h2>First, sign in to slivingdoc</h2>
               <p class="quiet">

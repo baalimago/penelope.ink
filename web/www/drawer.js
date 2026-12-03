@@ -1,5 +1,5 @@
 // On a narrow screen (pad.css, max-width 900px) the sidebar is a drawer: #menu slides it in over
-// the pad, and a tap beside it (#scrim), Escape, or a choice in it (a meeting, New recording)
+// the pad, and a tap beside it (#scrim), Escape, or a choice in it (a meeting, New recording, Change space)
 // slides it out. On a wide screen it is the sidebar it always was, and nothing here applies.
 
 export const NARROW = "(max-width: 900px)";
@@ -18,7 +18,7 @@ export class Drawer {
     this.menu.onclick = () => this.open(!this.isOpen);
     this.scrim.onclick = () => this.open(false);
     // After the app's own handler for the click: the meeting opens, then the drawer goes.
-    this.sidebar.addEventListener("click", (e) => e.target.closest?.(".meeting, #new") && this.open(false));
+    this.sidebar.addEventListener("click", (e) => e.target.closest?.(".meeting, #new, .swap-space") && this.open(false));
     this.doc.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.isOpen) {
         this.open(false);
