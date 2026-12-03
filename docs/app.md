@@ -97,6 +97,7 @@ it, and the failure shows on the peek's terminal.
 | Save (on the corrections' post-it) | `printf %s "$1" > <summary>` and the same for the transcript, the corrected files reaching bash as its arguments, each correction placed by its line's text in the file as it is now; then, with slivingdoc, `slivingdoc commit -m 'Minutes: corrections to <title>'`. A commit that fails puts the files back; one that conflicts keeps the other side's lines and commits again, so no conflict block stays in the notebook. Leaving the meeting waits until the corrections are saved or dropped |
 | history | `slivingdoc log` |
 | Sign out | `slivingdoc logout`: the site revokes the key and the login is forgotten, here and on the machine |
+| Change space (beside Sign out, once the login lists more than one) | `slivingdoc -json space --page-size 1000` lists the login's spaces that a meeting can go to, and the one it defaults to (`parseSpaces` in `minutes.js` reads the `space.list` records); picking one runs `slivingdoc space <name>` and puts the name in the machine's `SLIVINGDOC_SPACE`, which every slivingdoc run in the machine then names, because the notebook's folder remembers the space it pulled and that record outranks the login's default. This browser keeps the name too (`minutes.slivingdoc-space`). The app asks the same way when the login has no default space yet |
 
 ## The agent and the AI providers
 

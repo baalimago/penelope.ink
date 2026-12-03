@@ -276,6 +276,7 @@
             <div id="notebook-status">Notebook: on this machine</div>
             <code id="notebook-path">~/notebook/meetings/</code>
             <button id="connect" class="inline">Connect slivingdoc</button>
+            <button id="swap-space" class="inline" hidden>Change space</button>
             <button id="signout" class="inline" hidden>Sign out</button>
             <p id="signout-note" class="quiet" hidden>
               <span id="signout-said"></span>
@@ -365,7 +366,7 @@
               <label for="space"
                 ><strong>Choose a slivingdoc space</strong></label
               >
-              <p class="quiet">
+              <p id="space-said" class="quiet">
                 Your login reaches more than one space and has no default yet.
                 Penelope keeps the meetings in the one you pick, and this
                 browser remembers it.

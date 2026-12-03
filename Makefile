@@ -111,7 +111,7 @@ $(WWW)/bin/%.wasm: $(GO) FORCE
 # slivingdoc itself, from its release, with mcp/slivingdoc's wasix files laid over it: its
 # libgit2 calls go to slivingdoc-git2.
 # components/slivingdoc's release tag.
-SLIVINGDOC_VERSION := 1.3.1
+SLIVINGDOC_VERSION := 1.3.3
 
 $(WWW)/bin/slivingdoc.wasm: $(GO) mcp/slivingdoc/wasix.sh FORCE | submodules
 	@mkdir -p $(@D)

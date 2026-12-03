@@ -11,7 +11,7 @@ which has no Node.js or Python.
 | `mcp/mcp-server-filesystem` | A Go port of [@modelcontextprotocol/server-filesystem](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) 2.1.0: its 14 tools, arguments and output, confined to the directories it is given |
 | `mcp/duckduckgo-mcp-server` | A Go port of [duckduckgo-mcp-server](https://github.com/nickclyde/duckduckgo-mcp-server) 0.7.0: its tools, arguments, output and `DDG_*` settings |
 | `mcp/slivingdoc` | What slivingdoc needs on wasix: its libgit2 helper and the Go files and `x/sys` that build it for the port (below) |
-| `components/slivingdoc`, `components/libgit2` | slivingdoc 1.3.1 and the libgit2 1.9.6 it pins |
+| `components/slivingdoc`, `components/libgit2` | slivingdoc 1.3.3 and the libgit2 1.9.6 it pins |
 
 ## npx and uvx
 
@@ -34,7 +34,7 @@ version. `cchub:baalimago/meeting-transcriber` starts slivingdoc and Filesystem;
 | Server | Command | Here |
 | --- | --- | --- |
 | ddg | `uvx duckduckgo-mcp-server==0.7.0` | Runs the Go port: `search`, `fetch_content` and `expand_link` give the Python server's output, and a live search answers from the page |
-| slivingdoc | `npx -y slivingdoc serve` | Runs slivingdoc 1.3.1 itself, with libgit2 1.9.6 in a helper process (below) |
+| slivingdoc | `npx -y slivingdoc serve` | Runs slivingdoc 1.3.3 itself, with libgit2 1.9.6 in a helper process (below) |
 | Filesystem | `npx -y @modelcontextprotocol/server-filesystem /tmp/ .` | Runs the Go port: the tools give the Node server's text, diffs included, and refuse paths, symlinks too, outside the directories given. It takes its directories only from its arguments, not from MCP Roots |
 
 A remote MCP server needs no port: Penelope's **+ Tools** (beta) adds Linear by its URL, and clai
@@ -51,7 +51,7 @@ slivingdoc is optional: without it the notes stay in this browser. With it, the 
 slivingdoc.dev's hosted space, which **Connect slivingdoc** signs in to, or in your own
 S3-compatible bucket (slivingdoc's self-hosted mode, `slivingdoc serve --bucket`).
 
-slivingdoc (`components/slivingdoc`, at its v1.3.1 tag) is Go, and its git engine is libgit2
+slivingdoc (`components/slivingdoc`, at its v1.3.3 tag) is Go, and its git engine is libgit2
 through cgo, which the Go port does not have. Its `internal/git2` package is the only libgit2
 boundary: twenty seam functions, one per libgit2 operation. So the machine runs libgit2 in a
 process of its own:

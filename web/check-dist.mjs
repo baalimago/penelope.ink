@@ -60,7 +60,7 @@ const ROWS = [
   { line: "clai help", status: 0, prints: "Usage: clai" },
   { line: "ls /bin | grep -x slivingdoc", status: 0, prints: "slivingdoc" },
   // A program that comes after the boot, through its launcher.
-  { line: "npx -y slivingdoc@1.3.1 version", status: 0, prints: "slivingdoc 1.3.1" },
+  { line: "npx -y slivingdoc@1.3.3 version", status: 0, prints: "slivingdoc 1.3.3" },
   { line: "echo static | tr a-z A-Z", status: 0, prints: "STATIC" },
 ];
 

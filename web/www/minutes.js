@@ -394,11 +394,35 @@ export function signoutResult({ account, tokenOnly, status, said }) {
   };
 }
 
-// The spaces `slivingdoc space` lists for the stored login, and its default space, if any
-// (marked with a *).
-export function parseSpaces(text) {
-  const rows = [...text.matchAll(/^([ *])!? (\S+)(?: \([^)]*\))? {2,}(?:write|read)\b/gm)];
-  return { names: rows.map((m) => m[2]), current: rows.find((m) => m[1] === "*")?.[2] ?? null };
+// The spaces `slivingdoc -json space` lists that a meeting can go to, and the login's default one, if
+// any: the reachable rows of each page's `space.list` record, in the order slivingdoc gives them.
+export function parseSpaces(json) {
+  const rows = json
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .flatMap((line) => {
+      let record;
+      try {
+        record = JSON.parse(line);
+      } catch {
+        return [];
+      }
+      return record?.type === "space.list" ? (record.groups ?? []).flatMap((group) => group.rows ?? []) : [];
+    })
+    .filter((row) => row.reachable !== false);
+  return { names: rows.map((row) => row.name), current: rows.find((row) => row.default)?.name ?? null };
+}
+
+// Whether slivingdoc can name the notebook of this login: a token names its own space for one run,
+// and a stored login's space is known once it is listed.
+export function spaceKnown(login, currentSpace) {
+  return login === null || currentSpace !== null;
+}
+
+// Whether the picker's options no longer match the names listed: a shorter listing leaves the
+// options of an earlier login behind.
+export function spaceOptionsChanged(shown, names) {
+  return shown.length !== names.length || names.some((name, i) => shown[i] !== name);
 }
 
 // The speakers a transcript names by a label rather than a name, each with a line they said and, when
@@ -496,6 +520,7 @@ const RECORDING_PART = 1_200_000;
 
 const CREDENTIALS = "~/.config/slivingdoc/credentials.json";
 const STORED_LOGIN = "minutes.slivingdoc-credentials";
+const STORED_SPACE = "minutes.slivingdoc-space";
 const STORED_TRUST = "minutes.clai-trust";
 const PROVIDER_HOSTS = new Set(PROVIDERS.flatMap((p) => p.hosts));
 // Set once the user chose to keep the notes in this browser: the sign-in note then stays away.
@@ -669,9 +694,12 @@ export class Minutes {
     this.trusted = null;
     // The hash of the newest version clai found trusted, checking or trusting it.
     this.latest = null;
+    // The spaces the login lists, the one a pull goes to, and whether the app asks which one.
     this.spaces = null;
+    this.currentSpace = null;
+    this.pickingSpace = false;
     this.connecting = !this.store.get(STORED_LOCAL);
-    this.config = { ...DEFAULTS, ...config };
+    this.config = { ...DEFAULTS, ...config, space: this.store.get(STORED_SPACE) ?? config?.space ?? DEFAULTS.space };
     this.meetings = [];
     this.waiters = new Map();
     // The agent's runs, newest first; `recording` is the one the meeting view shows.
@@ -779,6 +807,7 @@ export class Minutes {
     };
     $("#signin").onclick = () => this.signin(window.open("about:blank", "_blank"));
     $("#signout").onclick = () => this.blocked() || this.signout();
+    $("#swap-space").onclick = () => this.working() || this.swapSpace();
     $("#not-now").onclick = () => {
       this.keepLocal();
       this.render();
@@ -990,6 +1019,16 @@ export class Minutes {
     return this.env.has("SLIVINGDOC_TOKEN") || this.login !== null;
   }
 
+  // Whether a pull can name the notebook yet.
+  get spaceReady() {
+    return spaceKnown(this.login, this.currentSpace);
+  }
+
+  // The login lists spaces and none is in use yet: nothing syncs until the user picks one.
+  get spaceMissing() {
+    return this.pickingSpace && this.currentSpace === null;
+  }
+
   // Puts back the slivingdoc login this browser kept, then lists the notebook. #app's
   // data-phase says how far it got (the load bar shows it: loadbar.js): booting until the
   // machine is up, checking, then fetching or listing, then ready, whatever failed on the way.
@@ -1022,7 +1061,7 @@ export class Minutes {
       if (isRemote(this.config.profile) && !this.needsTrust) await this.checkTrust();
       this.render();
       if (this.login) await this.checkSpace();
-      this.phase(this.connected && !this.spaces ? "fetching" : "listing");
+      this.phase(this.connected && this.spaceReady ? "fetching" : "listing");
       if (!this.connected) await this.restoreNotebook();
       await this.refresh(true);
       await this.drawPeople();
@@ -1117,18 +1156,26 @@ export class Minutes {
   }
 
   // A login needs a default space before slivingdoc can pull: the app asks for one if the
-  // login has none, and keeps the choice with the login.
+  // login has none, and keeps the spaces it lists so the user can swap the one in use.
   async checkSpace() {
+    // The listing must not read the space in use as the one it names.
+    this.spaceEnv(null);
     const { status, body } = await this.run("List slivingdoc spaces",
-      "{ echo spaces; slivingdoc space </dev/null 2>&1; } > /run/page/out", { topic: "spaces", followUp: true });
+      "{ echo spaces; slivingdoc -json space --page-size 1000 </dev/null 2>&1; } > /run/page/out",
+      { topic: "spaces", followUp: true });
     if (status !== 0 || body === null) {
       this.spaces = null;
+      this.currentSpace = null;
+      this.pickingSpace = false;
       return this.status(`slivingdoc could not list the login's spaces (exit ${status}).`);
     }
     const { names, current } = parseSpaces(body);
+    this.spaces = names;
+    this.currentSpace = current;
+    this.spaceEnv(current);
     const space = names.includes(this.config.space) ? this.config.space : !current && names.length === 1 ? names[0] : null;
     if (space && space !== current) return this.chooseSpace(space, true);
-    this.spaces = current ? null : names;
+    this.pickingSpace = !current;
     this.render();
   }
 
@@ -1138,9 +1185,31 @@ export class Minutes {
     const { status, body } = await this.run(`Use space ${name}`, line, { topic: "credentials", followUp });
     if (status !== 0 || !body) return this.status(`slivingdoc could not make ${name} the default space (exit ${status}).`);
     this.store.set(STORED_LOGIN, compact(body));
-    this.spaces = null;
+    this.store.set(STORED_SPACE, name);
+    this.config.space = name;
+    this.currentSpace = name;
+    this.spaceEnv(name);
+    this.pickingSpace = false;
     this.render();
     if (!followUp) await this.refresh();
+  }
+
+  // `SLIVINGDOC_SPACE` in the machine's environment: it beats both the login's default and the
+  // space a directory remembers (components/slivingdoc internal/app/association_test.go:149), and
+  // a swap alone leaves that record naming the old space.
+  spaceEnv(name) {
+    if (name) this.env.set("SLIVINGDOC_SPACE", name);
+    else this.env.delete("SLIVINGDOC_SPACE");
+  }
+
+  // The listed spaces offered again, and put away: the one picked becomes slivingdoc's default, so
+  // the next pull and commit go there, and this browser asks for it from then on.
+  swapSpace() {
+    if (this.spaceMissing) return;
+    this.pickingSpace = !this.pickingSpace;
+    if (!this.pickingSpace) return this.render();
+    this.show("record");
+    this.pointAt("space-form");
   }
 
   // A provider's OAuth sign-in: its page opens in `tab` (opened by the click), and its callback
@@ -1458,9 +1527,14 @@ export class Minutes {
     const result = signoutResult({ account, tokenOnly, status, said });
     if (result.revoked) {
       this.store.remove(STORED_LOGIN);
+      this.store.remove(STORED_SPACE);
       this.env.delete("SLIVINGDOC_TOKEN");
+      this.env.delete("SLIVINGDOC_SPACE");
       this.login = null;
       this.spaces = null;
+      this.currentSpace = null;
+      this.config.space = DEFAULTS.space;
+      this.pickingSpace = false;
       this.connecting = true;
       this.meetings = [];
       this.current = null;
@@ -1581,7 +1655,7 @@ export class Minutes {
   // Pulls the notebook when connected, then lists its meetings with their front matter.
   async refresh(followUp = false, log = null) {
     // Until the login has a space, there is nothing to pull from.
-    const pull = this.connected && !this.spaces ? `${SLIVINGDOC} pull >&2 || echo pull-failed > /run/page/out; ` : "";
+    const pull = this.connected && this.spaceReady ? `${SLIVINGDOC} pull >&2 || echo pull-failed > /run/page/out; ` : "";
     const line = `${this.cd()} && ${pull}{ echo meetings; ` +
       "for f in $(find meetings/summaries -name '*.md' 2>/dev/null); do echo \"@@ $f\"; " +
       "sed -n '1{/^---$/!q};2,/^---$/p' \"$f\" | head -20; done; } > /run/page/out";
@@ -1935,7 +2009,7 @@ export class Minutes {
   // Says why a run cannot start, and points at the card on the pad that fixes it.
   refuse() {
     const why = this.blocker();
-    this.pointAt(this.spaces && activeProvider(this.env) ? "space-form" : "provider-card");
+    this.pointAt(this.spaceMissing && activeProvider(this.env) ? "space-form" : "provider-card");
     return this.status(why);
   }
 
@@ -1946,7 +2020,8 @@ export class Minutes {
 
   blocker() {
     if (!activeProvider(this.env) && !this.config.flags) return "Connect an AI provider first.";
-    if (this.spaces) return "Choose the slivingdoc space for your meetings first.";
+    // The picker open over the space in use is a browse, not a missing space.
+    if (this.spaceMissing) return "Choose the slivingdoc space for your meetings first.";
     return "";
   }
 
@@ -3118,10 +3193,17 @@ export class Minutes {
     if (recorder || this.loadingRecorder) $("#record-form > .primary").disabled = true;
     $("#record-busy").hidden = !recorder;
     $("#record-busy").textContent = recorder ? `“${recorder.title}” is being recorded. Stop it to start another.` : "";
-    $("#space-form").hidden = !this.spaces;
-    if (this.spaces && $("#space").options.length !== this.spaces.length) {
-      $("#space").replaceChildren(...this.spaces.map((name) => new Option(name, name)));
+    $("#space-form").hidden = !this.pickingSpace;
+    if (this.pickingSpace && spaceOptionsChanged([...$("#space").options].map((option) => option.value), this.spaces ?? [])) {
+      $("#space").replaceChildren(...(this.spaces ?? []).map((name) => new Option(name, name)));
+      if (this.currentSpace) $("#space").value = this.currentSpace;
     }
+    $("#space-said").textContent = this.currentSpace
+      ? `Meetings go to ${this.currentSpace}. Pick another space to put them there instead.`
+      : "Your login reaches more than one space and has no default yet. Penelope keeps the meetings in the " +
+        "one you pick, and this browser remembers it.";
+    $("#swap-space").hidden = !(this.connected && (this.spaces?.length ?? 0) > 1 && !this.spaceMissing);
+    $("#swap-space").textContent = this.pickingSpace ? "Keep the current space" : "Change space";
     const page = profilePage(this.config.profile);
     $("#trust-note").hidden = !this.needsTrust;
     $("#trust-profile").textContent = this.config.profile;

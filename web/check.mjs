@@ -65,13 +65,13 @@ const MCP = [
     status: 0,
     prints: "0d00000000010000000900000006000000",
   },
-  { line: "npx -y slivingdoc@1.3.1 version", status: 0, prints: "slivingdoc 1.3.1" },
+  { line: "npx -y slivingdoc@1.3.3 version", status: 0, prints: "slivingdoc 1.3.3" },
   // serve stops at the end of its input, so the input stays open until it has answered.
   {
     line:
       `(printf '%s\\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",` +
       `"capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'; sleep 3) | ` +
-      `npx -y slivingdoc@1.3.1 serve 2>/dev/null | grep -o '"serverInfo":{"name":"slivingdoc"'`,
+      `npx -y slivingdoc@1.3.3 serve 2>/dev/null | grep -o '"serverInfo":{"name":"slivingdoc"'`,
     status: 0,
     prints: '"serverInfo":{"name":"slivingdoc"',
   },
@@ -165,6 +165,7 @@ const SIGNIN = (port) => [
     prints: "check-notes",
   },
   { line: "slivingdoc space </dev/null 2>&1 | cat", status: 0, prints: "check-notes" },
+  { line: "slivingdoc -json space </dev/null 2>&1 | cat", status: 0, prints: '"type":"space.list"' },
   { line: "slivingdoc logout </dev/null 2>&1 | cat", status: 0, prints: "Logged out of" },
   { line: "cat ~/.config/slivingdoc/credentials.json", status: 0, prints: '"logins": []' },
 ];

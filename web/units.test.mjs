@@ -25,7 +25,7 @@ import {
 import { activityOf, correctionsOf, gaze, guideText, lunge, penelopeQuery, parseSay } from "./www/penelope.js";
 import {
   DEFAULTS, Minutes, SILENCE_SECONDS, inputsToRecord, accountOf, conversationOf, digestOf, pinProfile, trustedDigest, untrustedProfile, precheck, notebookFormat, describeFile, groupMeetings, isRemote, meetingMeta, parseApproval, parseList, parseNote,
-  parseSpaces, profilePage, signoutResult, splitMessage, summariesIn, unknownSpeakers,
+  parseSpaces, profilePage, signoutResult, spaceKnown, spaceOptionsChanged, splitMessage, summariesIn, unknownSpeakers,
   withFlags, withoutHeading,
 } from "./www/minutes.js";
 import {
@@ -381,11 +381,28 @@ test("a token-only sign-out says the key outlives the tab", () => {
 });
 
 test("a login's spaces, and its default one", () => {
-  const none = "HOSTED  https://api.slivingdoc.dev  ada@example.com\n  main  write  ada@example.com\n" +
-    "  notes (meetings)  read  ada@example.com\nNo default space; run 'slivingdoc space <name>' to choose one.\n";
+  const row = (name, isDefault = false, reachable = true) =>
+    ({ name, owner: "ada@example.com", access: "write", directories: [], reachable, default: isDefault });
+  const page = (number, hasNext, rows) =>
+    JSON.stringify({ type: "space.list", schema_version: 1, page: number, page_size: 2, total: 3, has_next: hasNext, groups: [{ kind: "hosted", hints: [], rows }] });
+  const listing = `${page(1, true, [row("main"), row("gone", false, false)])}\n${page(2, false, [row("standup", true)])}`;
+  assert.deepEqual(parseSpaces(listing), { names: ["main", "standup"], current: "standup" });
+  // A listing with no default still names every space; diagnostics around it are not spaces.
+  const none = "slivingdoc: listing spaces\n" +
+    page(1, false, [row("main"), row("notes")]) + "\n" +
+    JSON.stringify({ type: "warning", schema_version: 1, code: "LISTING_INCOMPLETE", message: "a backend could not be listed" }) +
+    "\nnot json\n";
   assert.deepEqual(parseSpaces(none), { names: ["main", "notes"], current: null });
-  assert.deepEqual(parseSpaces("HOSTED  https://api.slivingdoc.dev  ada\n  main  write  ada\n* notes  write  ada\n"),
-    { names: ["main", "notes"], current: "notes" });
+});
+
+test("a token names its own space; a login waits until it has one", () => {
+  assert.equal(spaceKnown(null, null), true);
+  assert.equal(spaceKnown("ada@example.com", null), false);
+  assert.equal(spaceKnown("ada@example.com", "notes"), true);
+  // A shorter listing replaces the picker's options, so no space of an earlier login stays offered.
+  assert.equal(spaceOptionsChanged([], ["main", "notes"]), true);
+  assert.equal(spaceOptionsChanged(["main", "notes"], ["main", "notes"]), false);
+  assert.equal(spaceOptionsChanged(["main", "notes", "team"], ["main", "notes"]), true);
 });
 
 test("a hub profile is trusted before it runs, and its page says what it runs", () => {

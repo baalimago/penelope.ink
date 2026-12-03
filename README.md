@@ -127,7 +127,7 @@ what the agent uses.
 | `components/go` | Go with a `GOOS=wasix GOARCH=wasm` port, go1.27.3 (fork: [baalimago/go](https://github.com/baalimago/go)) |
 | `components/wasmer` | Wasmer, whose WASIX v2 kernel (`lib/wasixv2`) the machine runs on (fork: [baalimago/wasmer](https://github.com/baalimago/wasmer)) |
 | `components/wasixv2-abi` | The WASIX v2 ABI and its code generators, to regenerate the Go port's system call glue; the build does not need it ([baalimago/wasixv2-abi](https://github.com/baalimago/wasixv2-abi)) |
-| `components/slivingdoc` | [slivingdoc](https://github.com/baalimago/slivingdoc) 1.3.1, the notebook's sync CLI and MCP server |
+| `components/slivingdoc` | [slivingdoc](https://github.com/baalimago/slivingdoc) 1.3.3, the notebook's sync CLI and MCP server |
 | `components/libgit2` | [libgit2](https://github.com/libgit2/libgit2) 1.9.6, slivingdoc's git engine, compiled to WASI |
 
 The `components/` entries are git submodules; `go` and `wasmer` are forks of the upstream projects.
