@@ -585,6 +585,37 @@ test("a note's own Summary or Transcript heading goes, the card has one", () => 
   assert.equal(withoutHeading("- Ship it\n## Summary", "summary"), "- Ship it\n## Summary");
 });
 
+// The page's head as a crawler reads it. LinkedIn draws a large card only for an image of at least
+// 1200x630, at an address it fetches without a hop, so the head and og.png are held to each other
+// here (`node og.mjs` draws it).
+const HEAD = readFileSync(new URL("./www/index.html", import.meta.url), "utf8");
+const CANONICAL = HEAD.match(/<link rel="canonical" href="([^"]*)"/)?.[1];
+const META = new Map();
+for (const [, attributes] of HEAD.matchAll(/<meta\b([\s\S]*?)\/?>/g)) {
+  const key = attributes.match(/(?:property|name)="([^"]*)"/)?.[1];
+  const content = attributes.match(/content="([^"]*)"/)?.[1];
+  if (key && content) META.set(key, content);
+}
+
+test("a link to the page unfolds into the card LinkedIn draws, image and all", () => {
+  const image = META.get("og:image");
+  assert.equal(image, "https://www.penelope.ink/og.png", "an absolute address on the host penelope.ink answers from");
+  const png = readFileSync(new URL("./www/og.png", import.meta.url));
+  const size = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+  assert.deepEqual(size, { width: 1200, height: 630 }, "og.png is the 1.91:1 card LinkedIn asks for");
+  assert.equal(META.get("og:image:width"), "1200");
+  assert.equal(META.get("og:image:height"), "630");
+  assert.equal(META.get("og:image:type"), "image/png");
+  assert.ok(META.get("og:image:alt"), "the image has words for a reader who cannot see it");
+  assert.equal(META.get("twitter:card"), "summary_large_image");
+  assert.equal(META.get("twitter:image"), image, "X draws the same card");
+  assert.equal(META.get("og:url"), CANONICAL, "the card names the page the crawler ends on");
+  assert.equal(META.get("og:url"), "https://www.penelope.ink/");
+  assert.equal(META.get("og:title"), HEAD.match(/<title>([^<]*)<\/title>/)?.[1], "the card's title is the page's title");
+  assert.ok(META.get("og:title").length <= 70, "LinkedIn shows no more than about 70 characters of it");
+  assert.ok(META.get("og:description")?.length > 60, "and enough words to say what the page is");
+});
+
 
 // The site's lists as `make` writes them (bin/index.json with clai first, packages/index.json).
 const SITE_PROGRAMS = [
